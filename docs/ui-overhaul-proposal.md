@@ -133,7 +133,9 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
    - Scope: `SignalDetailsPanel.jsx`, plus a Vitest case for a lower-case
      `legal_rx` value.
    - Browser check: on the demo, AU LEGAL `legal_rx` shows green.
-3. **Readability tokens.**
+3. **Readability tokens.** Built 2026-11-28 as rf#98: `--fs-label` (11px),
+   `--fs-body` and `--fs-title` added, and `--text-dim` changed to `#5A8CA2`.
+   Greyed-out band buttons use 0.6 opacity and are not held to 4.5:1.
    - Scope: `cyberpunk.css` tokens, then the smallest dim labels on the
      dashboard (signal details, system status, band buttons).
    - Browser check: before and after screenshots of the dashboard; no layout
