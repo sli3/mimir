@@ -90,7 +90,7 @@ body.radar-page::before {
   gap: 4px;
   padding: 6px 10px;
   font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 10px;
+  font-size: var(--fs-label);
   color: var(--text-dim, #4A7A90);
   letter-spacing: 1px;
   border-bottom: 1px solid var(--border, #1A3040);
@@ -179,7 +179,7 @@ body.radar-page::before {
 
 .radar-detail-label {
   font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 9px;
+  font-size: var(--fs-label);
   color: var(--text-dim, #4A7A90);
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -297,7 +297,7 @@ body.radar-page::before {
 
 .anomaly-strip-clear {
   color: var(--text-dim, #4A7A90);
-  font-size: 10px;
+  font-size: var(--fs-label);
   letter-spacing: 1px;
 }
 

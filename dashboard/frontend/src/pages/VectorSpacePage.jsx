@@ -123,6 +123,7 @@ function Header({ count, method, status }) {
   )
 }
 
+/** Render the band legend inside the canvas container. */
 function Legend() {
   const entries = useMemo(() => Object.entries(VECTOR_COLOUR_MAP), [])
   return (
@@ -179,7 +180,7 @@ function EmptyState({ count }) {
   )
 }
 
-/** Render shared navigation, a page title and the vector store projection. */
+/** Render navigation, a title and the projection with its legend inside the canvas container. */
 export default function VectorSpacePage() {
   const [state, setState] = useState({
     status: 'loading',
@@ -246,8 +247,8 @@ export default function VectorSpacePage() {
     <div className="vector-page">
       <HeaderBar current="vectordb" />
       <Header count={state.count} method={state.method} status={state.status} />
-      <Legend />
       <div className="vector-canvas-container">
+        <Legend />
         <Canvas
           camera={{ position: [18, 12, 18], fov: 50 }}
           gl={{ antialias: true, alpha: false }}

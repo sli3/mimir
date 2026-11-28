@@ -61,7 +61,7 @@ body.vector-space-page::before {
 }
 
 .vector-header-stat-label {
-  font-size: 10px;
+  font-size: var(--fs-label);
   color: var(--text-dim, #4A7A90);
   letter-spacing: 1px;
 }
@@ -73,8 +73,10 @@ body.vector-space-page::before {
 
 .vector-legend {
   position: absolute;
-  /* Keep the legend below the shared navigation and page title. */
-  top: 108px;
+  /* Position relative to the canvas container, independent of navigation and
+     title heights. Loading, error and empty overlays in the same container
+     (z-index: 20, inset: 0) cover the legend while shown. */
+  top: 16px;
   left: 16px;
   z-index: 10;
   width: 150px;

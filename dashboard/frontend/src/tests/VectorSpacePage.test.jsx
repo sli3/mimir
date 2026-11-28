@@ -24,11 +24,12 @@ describe('VectorSpacePage', () => {
     document.body.className = ''
   })
 
-  it('renders vector space navigation and loading state initially', () => {
+  it('renders navigation, loading state and a legend inside the canvas container initially', () => {
     global.fetch = vi.fn(() => new Promise(() => {}))
     render(<VectorSpacePage />)
     expect(screen.getByRole('link', { name: 'VECTOR SPACE' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText(/INITIALISING VECTOR STORE PROJECTION/)).toBeInTheDocument()
+    expect(screen.getByRole('complementary').parentElement).toHaveClass('vector-canvas-container')
   })
 
   it('renders empty state when store has no records', async () => {
