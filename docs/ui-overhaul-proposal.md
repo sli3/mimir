@@ -146,7 +146,9 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
    - Scope: `RadarPage.css`, `ReplayPage.css` and `VectorSpacePage.css`
      switched to the new tokens.
    - Browser check: before and after screenshots of each page.
-5. **Demo SDR status.**
+5. **Demo SDR status.** Built 2026-11-28 as rf#100: `emit_stats` in
+   `dashboard/lifecycle.py` sends `DEMO` as `hackrf_status` when the scanner
+   is the demo one, and the panel shows it in cyan. `scan.py` was not needed.
    - Scope: first find what the demo backend sends as `hackrf_status`. If the
      fix needs a backend change, the card is re-planned. If it needs
      `scan.py`, it is hardware-pending.
