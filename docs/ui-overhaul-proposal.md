@@ -140,7 +140,9 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
      dashboard (signal details, system status, band buttons).
    - Browser check: before and after screenshots of the dashboard; no layout
      overflow at 1568 px wide.
-4. **Readability on the other pages.**
+4. **Readability on the other pages.** Built 2026-11-28 as rf#99: ten 9 to
+   10 px label rules now use `--fs-label`, and the vector legend moved inside
+   the canvas container at `top: 16px`.
    - Scope: `RadarPage.css`, `ReplayPage.css` and `VectorSpacePage.css`
      switched to the new tokens.
    - Browser check: before and after screenshots of each page.
