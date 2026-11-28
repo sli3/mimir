@@ -5,6 +5,7 @@ import RecordButton from './RecordButton.jsx'
 
 /**
  * Render band navigation with accessible unsupported-band status and tooltips.
+ * Use the shared label size and keep unsupported bands greyed at 0.6 opacity.
  * Props: focusedFreq, focusFrequency, unsupportedBands, adsbAircraftList,
  * adsbAircraftHistory, customInput, setCustomInput, handleKeyDown, handleTune,
  * handleCaptureClick, capturePending, recording, handleRecordClick, recordElapsedSec,
@@ -57,7 +58,7 @@ export default function BandNavBar({
           }}>
             <span style={{
               fontFamily: 'var(--font-data)',
-              fontSize: '9px',
+              fontSize: 'var(--fs-label)',
               color: 'var(--text-dim)',
               letterSpacing: '1px',
               textTransform: 'uppercase',
@@ -109,12 +110,12 @@ export default function BandNavBar({
                       letterSpacing: '1px',
                       border: isUnsupported ? '1px solid var(--border)' : (active ? '1px solid var(--neon-cyan)' : '1px solid var(--border)'),
                       color: isUnsupported ? 'var(--text-dim)' : (active ? 'var(--neon-cyan)' : 'var(--text-dim)'),
-                      opacity: isUnsupported ? 0.35 : 1,
+                      opacity: isUnsupported ? 0.6 : 1,
                     }}
                   >
                     <span>{band.label}{hasAdsb ? ' ●' : ''}</span>
                     <span style={{
-                      fontSize: '11px',
+                      fontSize: 'var(--fs-label)',
                       color: 'var(--text-dim)',
                       fontFamily: 'var(--font-data)',
                     }}>

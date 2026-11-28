@@ -19,6 +19,7 @@ function isLegalStatus(status) {
 
 /**
  * Render the SignalDetailsPanel section with legal statuses coloured green.
+ * Use the shared label size for row labels, status badges and operator markers.
  * Props: displayed, systemStats, scanResults, operatorState, operatorConfig,
  * aiReasoning, operatorTooltipVisible, setOperatorTooltipVisible, operatorFocused,
  * setOperatorFocused.
@@ -71,7 +72,7 @@ export default function SignalDetailsPanel({
               boxShadow: '0 0 6px rgba(255, 68, 68, 0.35)',
               padding: '2px 8px',
               fontFamily: 'var(--font-display)',
-              fontSize: 10,
+              fontSize: 'var(--fs-label)',
               color: '#ff4444',
               letterSpacing: 1,
               animation: 'blink 1.2s infinite',
@@ -86,7 +87,7 @@ export default function SignalDetailsPanel({
               background: 'transparent',
               padding: '2px 8px',
               fontFamily: 'var(--font-display)',
-              fontSize: 10,
+              fontSize: 'var(--fs-label)',
               color: 'var(--text-dim)',
               letterSpacing: 1,
             }}>
@@ -137,7 +138,7 @@ export default function SignalDetailsPanel({
               padding: '5px 0',
             }}>
               <span style={{
-                fontSize: '10px',
+                fontSize: 'var(--fs-label)',
                 color: 'var(--text-dim)',
                 letterSpacing: '1px',
                 textTransform: 'uppercase',
@@ -215,7 +216,7 @@ export default function SignalDetailsPanel({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '9px',
+              fontSize: 'var(--fs-label)',
               color: operatorConfig.opColor,
               letterSpacing: '1px',
               fontFamily: 'var(--font-data)',
@@ -253,7 +254,7 @@ export default function SignalDetailsPanel({
           </div>
           <span style={{
             marginLeft: 'auto',
-            fontSize: '10px',
+            fontSize: 'var(--fs-label)',
             color: 'var(--neon-red)',
             letterSpacing: '1px',
             fontFamily: 'var(--font-data)',

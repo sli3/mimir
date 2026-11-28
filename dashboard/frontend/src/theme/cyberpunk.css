@@ -19,7 +19,8 @@
 
   /* Text */
   --text-primary:   #C8D8E0;
-  --text-dim:       #4A7A90;
+  /* Dim text targets at least 4.5:1 contrast against --bg-panel. */
+  --text-dim:       #5A8CA2;
   --text-bright:    #aaddff;
 
   /* Waterfall colour ramp stops */
@@ -35,6 +36,10 @@
   /* Typography */
   --font-display:   'Share Tech Mono', 'Courier New', monospace;
   --font-data:      'Share Tech Mono', 'Courier New', monospace;
+  /* Labels must not go below --fs-label. */
+  --fs-label:       11px;
+  --fs-body:        13px;
+  --fs-title:       14px;
 
   /* Legacy aliases — keep for backward compat with existing components */
   --panel:          var(--bg-panel);

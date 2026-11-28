@@ -1,5 +1,5 @@
 /**
- * Render a labelled system statistic with its display colour.
+ * Render a system statistic with the shared label size and its display colour.
  */
 export default function StatCell({ label, value, colour }) {
   return (
@@ -14,7 +14,7 @@ export default function StatCell({ label, value, colour }) {
     }}>
       <span style={{
         fontFamily: 'var(--font-display)',
-        fontSize: '9px',
+        fontSize: 'var(--fs-label)',
         color: 'var(--text-dim)',
         letterSpacing: '1px',
         textTransform: 'uppercase',
