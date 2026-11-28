@@ -1,7 +1,8 @@
 import StatCell from './StatCell.jsx'
 
-/** Return the display colour for the SDR connection status. */
+/** Return cyan for DEMO and the connection colour for live SDR status. */
 function getSdrColour(status) {
+  if (status === 'DEMO') return 'var(--neon-cyan)'
   if (status === 'CONNECTED') return 'var(--neon-green)'
   if (status === 'NOT_RESPONDING') return 'var(--neon-amber)'
   return 'var(--neon-red)'
@@ -9,6 +10,7 @@ function getSdrColour(status) {
 
 /**
  * Render system statistics in three rows of labelled stat cells.
+ * Show DEMO in cyan, with live SDR status using its connection colour.
  * Props: systemStats.
  */
 export default function SystemStatusPanel({ systemStats }) {

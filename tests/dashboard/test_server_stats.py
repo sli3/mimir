@@ -49,7 +49,7 @@ def test_demo_band_map_contains_every_other_profile() -> None:
 def test_stats_merge_demo_bands_only_for_literal_demo_flag(
     monkeypatch: pytest.MonkeyPatch, device: str, mode: str,
 ) -> None:
-    """Demo restrictions supplement device limits and keep device reasons."""
+    """Only literal demo reports DEMO and merges limits, keeping device reasons."""
     class StopStats(Exception):
         """Stop after the first statistics emission."""
 
@@ -88,6 +88,9 @@ def test_stats_merge_demo_bands_only_for_literal_demo_flag(
         else:
             demo_map.assert_not_called()
         assert emit.call_args.args[1]["unsupported_bands"] == expected
+        assert emit.call_args.args[1]["hackrf_status"] == (
+            "DEMO" if mode == "demo" else "DISCONNECTED"
+        )
 
 
 @pytest.mark.parametrize("device", ["hackrf", "plutosdr"])

@@ -93,7 +93,14 @@ def start_server(
     t.start()
 
     def emit_stats() -> None:
-        """Emit stats and merge demo band limits, preserving device reasons."""
+        """Report DEMO or live hardware status and merge demo band limits.
+
+        Live status uses _compute_hackrf_status(); device reasons take priority.
+        """
+        is_demo = (
+            scanner is not None
+            and getattr(scanner, "is_demo_device", False) is True
+        )
         while True:
             time.sleep(2.0)
             if scanner is not None:
@@ -113,14 +120,11 @@ def start_server(
                 llm_ms = 0.0
             # Read the active device under its shared-state lock each poll.
             # Look up helpers through the module so patches remain effective;
-            # hardware status below comes from the current _server state.
+            # demo reports DEMO; live uses _compute_hackrf_status() below.
             with shared_state.current_device_lock:
                 active_device = shared_state.current_device
             unsupported_map = _unsupported_bands_or_empty(active_device)
-            if (
-                scanner is not None
-                and getattr(scanner, "is_demo_device", False) is True
-            ):
+            if is_demo:
                 unsupported_map = {
                     **shared_state.bands_outside_demo(active_freq),
                     **unsupported_map,
@@ -130,7 +134,9 @@ def start_server(
             except KeyError:
                 device_display = str(active_device)
             data = {
-                "hackrf_status": _server._compute_hackrf_status(),
+                "hackrf_status": (
+                    "DEMO" if is_demo else _server._compute_hackrf_status()
+                ),
                 "active_frequency_hz": active_freq,
                 "scan_count": scan_count,
                 "queue_depth": queue_depth,
