@@ -169,7 +169,10 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
      an explanation line.
    - Browser check: `/replay` lists the captures with headings and groups;
      opening a capture still works.
-8. **Vector space legend.**
+8. **Vector space legend.** Built 2026-11-30 as rf#103: the legend shows
+   band names from `VECTOR_BAND_NAMES` with per-band counts from
+   `countPointsByBand`, lists only bands that have points (OTHER last), and
+   shows NO POINTS YET when there are none.
    - Scope: `VectorSpacePage.jsx` and `utils/vectorColours.js`: band names,
      per-band counts, hiding empty bands.
    - Browser check: the legend matches the points shown.
