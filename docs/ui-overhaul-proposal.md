@@ -161,7 +161,10 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
      count, and one selection prompt.
    - Browser check: on the demo capture, the radar explains why it shows no
      contacts.
-7. **Replay list.**
+7. **Replay list.** Built 2026-11-30 as rf#102: a help line, a column
+   heading row, captures grouped by band (`REPLAY_BAND_TOLERANCE_HZ`, a
+   1 MHz window around each band's centre, with OTHER last), and the mode
+   tag as a normal column.
    - Scope: `ReplayPage.jsx` and its CSS: column headings, grouping by band,
      an explanation line.
    - Browser check: `/replay` lists the captures with headings and groups;
