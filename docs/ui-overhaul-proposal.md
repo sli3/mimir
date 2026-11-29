@@ -60,7 +60,8 @@ is a separate small build with its own browser check.
 
 - Dashboard:
   - There is a large empty band under the single waterfall strip, above the
-    spectrometer.
+    spectrometer. Card 9 found this is not a layout gap: the waterfall is
+    blank until its history scrolls in (see card 9).
   - The ADS-B panel listed aircraft 7C7BCC while `/radar` said "0 CONTACTS"
     and "No in-range contacts". The capture's aircraft sends velocity frames
     but no position, so it cannot be plotted. The radar does not say that
@@ -113,7 +114,8 @@ is a separate small build with its own browser check.
    - Replay: column headings, grouping by band, a one-line explanation.
    - Vector space: band names and per-band counts in the legend, hiding bands
      with no points.
-   - Dashboard: close the empty band under the single waterfall strip.
+   - Dashboard: close the empty band under the single waterfall strip
+     (card 9 found no layout gap to close).
 
 ## Build cards
 
@@ -176,7 +178,14 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
    - Scope: `VectorSpacePage.jsx` and `utils/vectorColours.js`: band names,
      per-band counts, hiding empty bands.
    - Browser check: the legend matches the points shown.
-9. **Dashboard spacing.**
+9. **Dashboard spacing.** Investigated 2026-11-30 as rf#104, with no code
+   change. On the demo, the waterfall filled its whole area down to the
+   spectrometer once it had run for a few seconds, so no empty band
+   remained. The empty band is the waterfall before its history scrolls in:
+   each spectrum update adds one row at the top and shifts the rest down,
+   and the canvas starts blank after opening the page, resizing the window
+   (the canvas is resized, which clears it) or retuning (the strip is keyed
+   by frequency, so it is rebuilt). A layout change would not remove it.
    - Scope: `WaterfallPanel.jsx` and `DashboardPage.jsx` layout only.
    - Browser check: no empty band under a single waterfall strip; the
      multi-band layout is unchanged.
