@@ -153,7 +153,10 @@ rate in deg/s, and `deltaRNmPerSec` is the range rate in nm/s.
      fix needs a backend change, the card is re-planned. If it needs
      `scan.py`, it is hardware-pending.
    - Browser check: the demo shows DEMO, not a red DISCONNECTED.
-6. **Radar empty states.**
+6. **Radar empty states.** Built 2026-11-30 as rf#101: a `hasPosition`
+   helper in `projection.js`, a "HEARD · NO POSITION" header count while
+   tuned to ADS-B, "heard, no position yet" in the empty list, and one
+   selection prompt in the pinned card.
    - Scope: `RadarPage.jsx` and the radar panels: a "heard, no position yet"
      count, and one selection prompt.
    - Browser check: on the demo capture, the radar explains why it shows no
