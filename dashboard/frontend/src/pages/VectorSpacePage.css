@@ -108,7 +108,6 @@ body.vector-space-page::before {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  text-transform: lowercase;
 }
 
 .vector-legend-swatch {
@@ -120,6 +119,17 @@ body.vector-space-page::before {
 
 .vector-legend-label {
   color: var(--text-primary, #C8D8E0);
+}
+
+.vector-legend-count {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
+
+.vector-legend-empty {
+  color: var(--text-dim);
+  font-size: var(--fs-label);
 }
 
 .vector-canvas-container {

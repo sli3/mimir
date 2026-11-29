@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('@react-three/fiber', () => ({
   Canvas: () => <div data-testid="canvas" />,
@@ -14,6 +14,10 @@ vi.mock('@react-three/drei', () => ({
 import VectorSpacePage from '../pages/VectorSpacePage.jsx'
 import {
   VECTOR_COLOUR_MAP,
+  VECTOR_BAND_NAMES,
+  OTHER_BAND_KEY,
+  FALLBACK_COLOUR,
+  countPointsByBand,
   normaliseLabel,
   getPointColour,
 } from '../utils/vectorColours.js'
@@ -90,6 +94,134 @@ describe('VectorSpacePage', () => {
     expect(document.body.classList.contains('vector-space-page')).toBe(true)
     unmount()
     expect(document.body.classList.contains('vector-space-page')).toBe(false)
+  })
+
+  it('shows populated band names and counts in colour-map order with OTHER last', async () => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          status: 'ok',
+          count: 4,
+          method: 'pca',
+          points: [
+            { id: 'r1', x: 1, y: 2, z: 3, label: 'Some_Other_Label' },
+            { id: 'r2', x: 2, y: 3, z: 4, label: 'ADS_B' },
+            { id: 'r3', x: 3, y: 4, z: 5, label: 'FM_broadcast' },
+            { id: 'r4', x: 4, y: 5, z: 6, label: 'FM_broadcast' },
+          ],
+        }),
+      })
+    )
+    render(<VectorSpacePage />)
+    await screen.findByTestId('vector-legend-item-fm_broadcast')
+
+    const legend = within(screen.getByRole('complementary'))
+    const items = legend.getAllByRole('listitem')
+    expect(items.map((item) => item.dataset.testid)).toEqual([
+      'vector-legend-item-fm_broadcast',
+      'vector-legend-item-adsb',
+      'vector-legend-item-other',
+    ])
+    for (const [index, [name, count, colour]] of [
+      ['FM', '2', VECTOR_COLOUR_MAP.fm_broadcast],
+      ['ADS-B', '1', VECTOR_COLOUR_MAP.adsb],
+      ['OTHER', '1', FALLBACK_COLOUR],
+    ].entries()) {
+      expect(within(items[index]).getByText(name)).toHaveClass('vector-legend-label')
+      expect(within(items[index]).getByText(count)).toHaveClass('vector-legend-count')
+      expect(items[index].querySelector('.vector-legend-swatch')).toHaveStyle({ backgroundColor: colour })
+    }
+    for (const key of ['ism_915', 'aviation_vhf', 'aprs', 'acars', 'ais', 'unknown']) {
+      expect(legend.queryByTestId(`vector-legend-item-${key}`)).not.toBeInTheDocument()
+    }
+    for (const key of Object.keys(VECTOR_COLOUR_MAP)) {
+      expect(legend.queryByText(key)).not.toBeInTheDocument()
+    }
+    expect(legend.queryByText('NO POINTS YET')).not.toBeInTheDocument()
+  })
+
+  it('counts a null label under UNKNOWN in the legend', async () => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          status: 'ok',
+          count: 1,
+          method: 'pca',
+          points: [{ id: 'r1', x: 1, y: 2, z: 3, label: null }],
+        }),
+      })
+    )
+    render(<VectorSpacePage />)
+    const item = await screen.findByTestId('vector-legend-item-unknown')
+    expect(within(item).getByText('UNKNOWN')).toHaveClass('vector-legend-label')
+    expect(within(item).getByText('1')).toHaveClass('vector-legend-count')
+    expect(item.querySelector('.vector-legend-swatch')).toHaveStyle({ backgroundColor: VECTOR_COLOUR_MAP.unknown })
+    expect(screen.queryByTestId('vector-legend-item-other')).not.toBeInTheDocument()
+  })
+
+  it('shows NO POINTS YET as the only legend item while loading', () => {
+    global.fetch = vi.fn(() => new Promise(() => {}))
+    render(<VectorSpacePage />)
+    const legend = within(screen.getByRole('complementary'))
+    expect(legend.getByText('BAND LEGEND')).toBeInTheDocument()
+    expect(legend.getAllByRole('listitem')).toEqual([legend.getByText('NO POINTS YET')])
+    expect(legend.getByText('NO POINTS YET')).toHaveClass('vector-legend-empty')
+  })
+})
+
+describe('VECTOR_BAND_NAMES', () => {
+  it('covers every colour-map key with its dashboard band name', () => {
+    expect(Object.keys(VECTOR_BAND_NAMES)).toEqual(Object.keys(VECTOR_COLOUR_MAP))
+    expect(VECTOR_BAND_NAMES).toEqual({
+      fm_broadcast: 'FM',
+      adsb: 'ADS-B',
+      ism_915: 'ISM',
+      aviation_vhf: 'AVIATION',
+      aprs: 'APRS',
+      acars: 'ACARS',
+      ais: 'AIS',
+      unknown: 'UNKNOWN',
+    })
+  })
+})
+
+describe('countPointsByBand', () => {
+  it('counts known labels under their normalised colour-map keys', () => {
+    expect(countPointsByBand([
+      { label: 'FM_broadcast' },
+      { label: 'FM broadcast' },
+      { label: 'ADS_B' },
+      { label: 'ISM_LoRa' },
+      { label: 'Aviation_VHF' },
+      { label: 'APRS' },
+      { label: 'ACARS' },
+      { label: 'AIS' },
+    ])).toEqual({ fm_broadcast: 2, adsb: 1, ism_915: 1, aviation_vhf: 1, aprs: 1, acars: 1, ais: 1 })
+  })
+
+  it('groups unrecognised labels under other', () => {
+    expect(OTHER_BAND_KEY).toBe('other')
+    expect(countPointsByBand([
+      { label: 'Some_Other_Label' },
+      { label: 'another band' },
+    ])).toEqual({ [OTHER_BAND_KEY]: 2 })
+  })
+
+  it('counts null and missing labels under unknown', () => {
+    expect(countPointsByBand([{ label: null }, {}])).toEqual({ unknown: 2 })
+  })
+
+  it('returns an empty object for an empty array', () => {
+    expect(countPointsByBand([])).toEqual({})
+  })
+
+  it('returns an empty object for null, undefined or non-array input', () => {
+    expect(countPointsByBand(null)).toEqual({})
+    expect(countPointsByBand(undefined)).toEqual({})
+    expect(countPointsByBand({ label: 'FM_broadcast' })).toEqual({})
+    expect(countPointsByBand('FM_broadcast')).toEqual({})
   })
 })
 

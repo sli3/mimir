@@ -3,7 +3,14 @@ import * as THREE from 'three'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Grid, Html } from '@react-three/drei'
 import HeaderBar from '../components/HeaderBar.jsx'
-import { VECTOR_COLOUR_MAP, FALLBACK_COLOUR, getPointColour } from '../utils/vectorColours.js'
+import {
+  VECTOR_COLOUR_MAP,
+  VECTOR_BAND_NAMES,
+  OTHER_BAND_KEY,
+  FALLBACK_COLOUR,
+  countPointsByBand,
+  getPointColour,
+} from '../utils/vectorColours.js'
 import './VectorSpacePage.css'
 
 function formatNumber(value) {
@@ -123,23 +130,24 @@ function Header({ count, method, status }) {
   )
 }
 
-/** Render the band legend inside the canvas container. */
-function Legend() {
-  const entries = useMemo(() => Object.entries(VECTOR_COLOUR_MAP), [])
+/** Render populated band names and counts, or an empty message, inside the canvas container. */
+function Legend({ points }) {
+  const counts = useMemo(() => countPointsByBand(points), [points])
+  const entries = Object.entries(VECTOR_COLOUR_MAP).filter(([key]) => counts[key] > 0)
+  if (counts[OTHER_BAND_KEY] > 0) entries.push([OTHER_BAND_KEY, FALLBACK_COLOUR])
+
   return (
     <aside className="vector-legend">
       <h2 className="vector-legend-title">BAND LEGEND</h2>
       <ul className="vector-legend-list">
         {entries.map(([key, colour]) => (
-          <li key={key} className="vector-legend-item">
+          <li key={key} className="vector-legend-item" data-testid={`vector-legend-item-${key}`}>
             <span className="vector-legend-swatch" style={{ backgroundColor: colour }} />
-            <span className="vector-legend-label">{key}</span>
+            <span className="vector-legend-label">{VECTOR_BAND_NAMES[key] || 'OTHER'}</span>
+            <span className="vector-legend-count">{counts[key]}</span>
           </li>
         ))}
-        <li className="vector-legend-item">
-          <span className="vector-legend-swatch" style={{ backgroundColor: FALLBACK_COLOUR }} />
-          <span className="vector-legend-label">other</span>
-        </li>
+        {entries.length === 0 && <li className="vector-legend-empty">NO POINTS YET</li>}
       </ul>
     </aside>
   )
@@ -180,7 +188,7 @@ function EmptyState({ count }) {
   )
 }
 
-/** Render navigation, a title and the projection with its legend inside the canvas container. */
+/** Render navigation, a title and the projection with a legend counting its loaded points. */
 export default function VectorSpacePage() {
   const [state, setState] = useState({
     status: 'loading',
@@ -248,7 +256,7 @@ export default function VectorSpacePage() {
       <HeaderBar current="vectordb" />
       <Header count={state.count} method={state.method} status={state.status} />
       <div className="vector-canvas-container">
-        <Legend />
+        <Legend points={state.points} />
         <Canvas
           camera={{ position: [18, 12, 18], fov: 50 }}
           gl={{ antialias: true, alpha: false }}
