@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 
 import ReplayPage, { burstIntensity } from '../pages/ReplayPage.jsx'
 
@@ -231,6 +231,100 @@ describe('ReplayPage picker', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.className = ''
+  })
+
+  it('explains replay and labels the five capture columns for a non-empty list', async () => {
+    vi.stubGlobal('fetch', mockFetchCaptures([{
+      filename: 'fm.sigmf-meta', mode: 'oneshot', chunk_count: 1,
+      core_frequency_hz: 98_000_000,
+    }]))
+    render(<ReplayPage />)
+    const help = await screen.findByTestId('replay-picker-help')
+    expect(help).toHaveTextContent("Select a capture to recompute its fingerprint from the saved samples under today's thresholds and compare it, field by field, with the values saved when it was recorded. No radio is used.")
+    const columns = screen.getByTestId('replay-picker-columns')
+    expect(columns.tagName).toBe('DIV')
+    expect(columns).toHaveAttribute('aria-hidden', 'true')
+    expect(Array.from(columns.children, (column) => column.textContent))
+      .toEqual(['FREQUENCY', 'DEVICE', 'CAPTURED', 'CHUNKS', 'MODE'])
+    expect(Array.from(columns.children, (column) => column.className)).toEqual([
+      'replay-row-freq', 'replay-row-device', 'replay-row-time',
+      'replay-row-chunks', 'replay-row-mode',
+    ])
+    expect(within(columns).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it.each(['empty', 'loading', 'failure'])('omits picker help and columns in the %s state', async (state) => {
+    const fetchMock = mockFetchCaptures()
+    if (state === 'loading') {
+      fetchMock.mockImplementationOnce(() => new Promise(() => {}))
+    } else if (state === 'failure') {
+      fetchMock.mockResolvedValueOnce({
+        ok: false, status: 500,
+        json: async () => ({ error: 'internal_error', detail: 'disk unreadable' }),
+      })
+    }
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ReplayPage />)
+    await screen.findByTestId(`captures-${state}`)
+    expect(screen.queryByTestId('replay-picker-help')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('replay-picker-columns')).not.toBeInTheDocument()
+  })
+
+  it('groups captures in canonical band order and preserves API order within OTHER', async () => {
+    const captures = [
+      ['unknown-frequency', 300_000_000],
+      ['ism', 915_825_000],
+      ['adsb', 1_090_030_000],
+      ['fm', 98_000_000],
+      ['missing-frequency', null],
+    ].map(([name, frequency]) => ({
+      filename: `${name}.sigmf-meta`, mode: 'oneshot', chunk_count: 1,
+      core_frequency_hz: frequency,
+    }))
+    vi.stubGlobal('fetch', mockFetchCaptures(captures))
+    render(<ReplayPage />)
+    const list = await screen.findByTestId('captures-list')
+    expect(within(list).getAllByTestId(/^replay-group-/).map((group) => group.dataset.testid))
+      .toEqual(['replay-group-FM', 'replay-group-ADS-B', 'replay-group-ISM', 'replay-group-OTHER'])
+    for (const [label, name] of [['FM', 'fm'], ['ADS-B', 'adsb'], ['ISM', 'ism']]) {
+      const group = screen.getByTestId(`replay-group-${label}`)
+      expect(group.tagName).toBe('SECTION')
+      expect(within(group).getByText(`${label} · 1`)).toBeInTheDocument()
+      expect(within(group).getByTestId(`capture-row-${name}.sigmf-meta`)).toBeInTheDocument()
+    }
+    const other = screen.getByTestId('replay-group-OTHER')
+    expect(within(other).getByText('OTHER · 2')).toBeInTheDocument()
+    expect(within(other).getAllByRole('button').map((row) => row.dataset.testid)).toEqual([
+      'capture-row-unknown-frequency.sigmf-meta', 'capture-row-missing-frequency.sigmf-meta',
+    ])
+  })
+
+  it.each([NaN, Infinity, -Infinity, 100_100_000, 119_000_000])(
+    'groups non-finite or non-canonical frequencies under OTHER (%s)', async (frequency) => {
+      vi.stubGlobal('fetch', mockFetchCaptures([{
+        filename: 'other.sigmf-meta', mode: 'oneshot', chunk_count: 1,
+        core_frequency_hz: frequency,
+      }]))
+      render(<ReplayPage />)
+      const group = await screen.findByTestId('replay-group-OTHER')
+      expect(within(group).getByText('OTHER · 1')).toBeInTheDocument()
+      expect(within(group).getByTestId('capture-row-other.sigmf-meta')).toBeInTheDocument()
+    }
+  )
+
+  it('starts a replay when a capture inside a band group is selected', async () => {
+    const capture = {
+      filename: 'fm.sigmf-meta', mode: 'oneshot', chunk_count: 1,
+      core_frequency_hz: 98_000_000,
+    }
+    vi.stubGlobal('fetch', mockFetchForCaptureAndReplay(capture, buildOneShotResult()))
+    render(<ReplayPage />)
+    const group = await screen.findByTestId('replay-group-FM')
+    await act(async () => {
+      fireEvent.click(within(group).getByTestId('capture-row-fm.sigmf-meta'))
+    })
+    expect(await screen.findByTestId('replay-oneshot-result')).toBeInTheDocument()
+    expect(screen.queryByTestId('captures-list')).not.toBeInTheDocument()
   })
 
   it('renders replay navigation and the loading state while captures are loading', async () => {

@@ -2,7 +2,25 @@ import { useEffect, useMemo, useState } from 'react'
 import useCaptures from '../hooks/useCaptures.js'
 import useReplay from '../hooks/useReplay.js'
 import HeaderBar from '../components/HeaderBar.jsx'
+import { BAND_GROUPS } from '../constants/bands.js'
+import { freqMatches } from '../utils/frequency.js'
 import './ReplayPage.css'
+
+// Recorded captures can sit off the canonical frequency: ISM at 915.825 MHz
+// is 825 kHz from 915 MHz, beyond the shared 100 kHz FREQ_TOLERANCE_HZ.
+// This 1 MHz window around each band's single canonical centre is not the
+// whole band: FM at 100.1 MHz and aviation at 119 MHz fall into OTHER.
+// 1 MHz stays below half the smallest canonical gap (AVIATION at 127 MHz
+// to ACARS at 129.125 MHz, 2.125 MHz), so captures cannot match two bands.
+const REPLAY_BAND_TOLERANCE_HZ = 1_000_000
+
+/** Return the canonical band label near a finite frequency, or OTHER. */
+function bandLabelFor(freqHz) {
+  if (!Number.isFinite(freqHz)) return 'OTHER'
+  return BAND_GROUPS.flatMap((group) => group.bands)
+    .find((band) => freqMatches(freqHz, band.freq_hz, REPLAY_BAND_TOLERANCE_HZ))
+    ?.label ?? 'OTHER'
+}
 
 /**
  * Format a centre frequency in Hz as "<MHz> MHz" with one decimal place.
@@ -144,7 +162,8 @@ function Header() {
 }
 
 /**
- * Picker view - lists saved captures for the operator to choose from.
+ * Picker view with replay help, column headings and captures grouped by band.
+ * Groups follow canonical band order; captures retain API order within groups.
  */
 function PickerView({ capturesState, onSelect }) {
   if (capturesState.status === 'loading') {
@@ -187,33 +206,56 @@ function PickerView({ capturesState, onSelect }) {
       )
     }
 
+    const groupedCaptures = new Map(
+      [...BAND_GROUPS.flatMap((group) => group.bands.map((band) => band.label)), 'OTHER']
+        .map((label) => [label, []])
+    )
+    capturesState.captures.forEach((entry) => {
+      groupedCaptures.get(bandLabelFor(entry.core_frequency_hz)).push(entry)
+    })
+
     return (
       <div className="replay-picker" data-testid="captures-list">
-        {capturesState.captures.map((entry) => {
-          const unknown = entry.mode === 'unknown'
-          const modeBadge = `[${entry.mode}]`
-          return (
-            <button
-              type="button"
-              key={entry.filename}
-              className={`replay-row ${unknown ? 'replay-row-unknown' : ''}`}
-              data-testid={`capture-row-${entry.filename}`}
-              disabled={unknown}
-              onClick={() => onSelect(entry.filename)}
-              title={unknown ? `Unrecognised file${entry.error ? `: ${entry.error}` : ''}` : 'Replay this capture'}
-            >
-              <span className="replay-row-freq">
-                {formatFreqMHz(entry.core_frequency_hz)}
-              </span>
-              <span className="replay-row-device">{entry.device ?? '---'}</span>
-              <span className="replay-row-time">
-                {formatTimestamp(entry.timestamp)}
-              </span>
-              <span className="replay-row-chunks">{entry.chunk_count} chunk{entry.chunk_count === 1 ? '' : 's'}</span>
-              <span className="replay-row-mode">{modeBadge}</span>
-            </button>
-          )
-        })}
+        <div className="replay-picker-help" data-testid="replay-picker-help">
+          Select a capture to recompute its fingerprint from the saved samples under today's thresholds and compare it, field by field, with the values saved when it was recorded. No radio is used.
+        </div>
+        <div className="replay-picker-columns" data-testid="replay-picker-columns" aria-hidden="true">
+          <span className="replay-row-freq">FREQUENCY</span>
+          <span className="replay-row-device">DEVICE</span>
+          <span className="replay-row-time">CAPTURED</span>
+          <span className="replay-row-chunks">CHUNKS</span>
+          <span className="replay-row-mode">MODE</span>
+        </div>
+        {[...groupedCaptures].filter(([, entries]) => entries.length > 0).map(([label, entries]) => (
+          <section className="replay-group" data-testid={`replay-group-${label}`} key={label}>
+            <div className="replay-group-heading">{label} · {entries.length}</div>
+            {entries.map((entry) => {
+              const unknown = entry.mode === 'unknown'
+              const modeBadge = `[${entry.mode}]`
+              return (
+                <button
+                  type="button"
+                  key={entry.filename}
+                  className={`replay-row ${unknown ? 'replay-row-unknown' : ''}`}
+                  data-testid={`capture-row-${entry.filename}`}
+                  disabled={unknown}
+                  onClick={() => onSelect(entry.filename)}
+                  title={unknown ? `Unrecognised file${entry.error ? `: ${entry.error}` : ''}` : 'Replay this capture'}
+                >
+                  <span className="replay-row-freq">
+                    {formatFreqMHz(entry.core_frequency_hz)}
+                  </span>
+                  <span className="replay-row-device">{entry.device ?? '---'}</span>
+                  <span className="replay-row-time">
+                    {formatTimestamp(entry.timestamp)}
+                  </span>
+                  <span className="replay-row-chunks">{entry.chunk_count} chunk{entry.chunk_count === 1 ? '' : 's'}</span>
+                  <span className="replay-row-mode">{modeBadge}</span>
+                </button>
+              )
+            })}
+          </section>
+        ))}
       </div>
     )
   }
