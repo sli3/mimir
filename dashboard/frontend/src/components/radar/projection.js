@@ -48,6 +48,19 @@ export function isAdsbFrequency(freqHz) {
 }
 
 /**
+ * Check for finite numeric position fields, regardless of displayed range.
+ *
+ * @param {Object} ac - Aircraft state record
+ * @param {*} ac.bearing_deg - Bearing in degrees
+ * @param {*} ac.range_nm - Range in nautical miles
+ * @returns {boolean}
+ */
+export function hasPosition(ac) {
+  return typeof ac.bearing_deg === 'number' && Number.isFinite(ac.bearing_deg)
+    && typeof ac.range_nm === 'number' && Number.isFinite(ac.range_nm)
+}
+
+/**
  * Determines whether an aircraft record is a valid, in-range contact
  * that should be counted and rendered on the radar scope.
  *

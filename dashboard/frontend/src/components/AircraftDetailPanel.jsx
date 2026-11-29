@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { isValidContact } from './radar/projection.js'
+import { hasPosition, isValidContact } from './radar/projection.js'
 import {
   formatAltitude,
   formatSpeed,
@@ -20,9 +20,12 @@ import {
  *      here). Clicking a row or pressing Enter or Space selects it via the
  *      onSelectAircraft(icao) callback; the selected row is highlighted
  *      to match the amber ring the scope draws around the same blip.
+ *      With no in-range contacts, reports aircraft heard without a
+ *      position before falling back to "No in-range contacts". The list
+ *      and this heard count are independent of the tuned frequency.
  *
  *   b) A pinned, fixed-height (180px) detail card below the list. The
- *      card never resizes: with no selection it renders a placeholder
+ *      card never resizes: with no selection it renders the selection prompt
  *      at the same height, with a selection it swaps in a 2-column
  *      grid - static identity fields on the left (callsign, ICAO hex,
  *      squawk, bearing/range - 4 fields), dynamic per-frame fields
@@ -47,19 +50,25 @@ export default function AircraftDetailPanel({
   selectedIcao = null,
   onSelectAircraft,
 }) {
-  // In-range contacts for the scrollable list. Sorted by callsign for
-  // a stable row order; aircraft without a callsign sort by ICAO.
+  // In-range contacts for the scrollable list. Neither the list nor its
+  // heard count is frequency-gated. Sort by callsign, falling back to ICAO.
   const contacts = useMemo(() => (
     Object.values(adsbAircraft)
       .filter((ac) => isValidContact(ac, maxRangeNm))
       .sort((a, b) => (a.callsign || a.icao).localeCompare(b.callsign || b.icao))
   ), [adsbAircraft, maxRangeNm])
 
+  // When the list is empty, aircraft heard without a position take priority
+  // over positioned aircraft outside the displayed range.
+  const heardNoPosition = contacts.length === 0
+    ? Object.values(adsbAircraft).filter((ac) => !hasPosition(ac)).length
+    : 0
+
   // The pinned card reads from the full aircraft map, not the filtered
   // list: a selected aircraft that briefly drops out of the valid
   // contact set (e.g. a position-less ADS-B frame) still has identity
   // data worth showing. If the ICAO is gone entirely, treat it as no
-  // selection.
+  // selection and show the single prompt to select on the scope or in the list.
   const selected = selectedIcao ? (adsbAircraft[selectedIcao] ?? null) : null
 
   // Groundspeed carries its unit suffix in the list rows ("450kt");
@@ -91,7 +100,9 @@ export default function AircraftDetailPanel({
       </div>
       <div className="radar-detail-list">
         {contacts.length === 0 ? (
-          <div className="radar-detail-list-empty">No in-range contacts</div>
+          <div className="radar-detail-list-empty">
+            {heardNoPosition > 0 ? `${heardNoPosition} heard, no position yet` : 'No in-range contacts'}
+          </div>
         ) : (
           contacts.map((ac) => (
             <div
@@ -127,7 +138,7 @@ export default function AircraftDetailPanel({
       <div className="radar-detail-pinned" data-testid="radar-detail-pinned">
         {!selected ? (
           <div className="radar-detail-pinned-placeholder">
-            No aircraft selected
+            Select an aircraft on the scope or in the list
           </div>
         ) : (
           <div className="radar-detail-grid">

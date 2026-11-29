@@ -70,7 +70,7 @@ describe('AircraftDetailPanel', () => {
       <AircraftDetailPanel adsbAircraft={{}} maxRangeNm={40} />
     )
     expect(screen.getByText('No in-range contacts')).toBeInTheDocument()
-    expect(screen.getByText('No aircraft selected')).toBeInTheDocument()
+    expect(screen.getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
   })
 
   it('renders one row per in-range contact and skips invalid contacts', () => {
@@ -90,6 +90,34 @@ describe('AircraftDetailPanel', () => {
     expect(screen.getByText('VOZ2')).toBeInTheDocument()
     expect(screen.queryByText('QLK3')).toBeNull()
     expect(screen.queryByText('JST4')).toBeNull()
+  })
+
+  it('reports aircraft heard without a position without requiring a tuning prop', () => {
+    render(<AircraftDetailPanel adsbAircraft={{
+      ABC123: makeAircraft({ bearing_deg: null }),
+      DEF456: makeAircraft({ icao: 'DEF456', range_nm: undefined }),
+    }} />)
+    // Like its contacts list, the panel has no frequency gate.
+    expect(screen.getByText('2 heard, no position yet')).toBeInTheDocument()
+    expect(screen.queryByText('No in-range contacts')).toBeNull()
+    expect(screen.queryByTestId('radar-detail-row')).toBeNull()
+  })
+
+  it('shows no in-range contacts for a positioned aircraft outside the displayed range', () => {
+    render(<AircraftDetailPanel adsbAircraft={{
+      ABC123: makeAircraft({ range_nm: 45 }),
+    }} maxRangeNm={40} />)
+    expect(screen.getByText('No in-range contacts')).toBeInTheDocument()
+    expect(screen.queryByText(/heard, no position yet/)).toBeNull()
+  })
+
+  it('prioritises heard aircraft over positioned aircraft outside the displayed range', () => {
+    render(<AircraftDetailPanel adsbAircraft={{
+      ABC123: makeAircraft({ range_nm: 45 }),
+      DEF456: makeAircraft({ icao: 'DEF456', bearing_deg: null }),
+    }} maxRangeNm={40} />)
+    expect(screen.getByText('1 heard, no position yet')).toBeInTheDocument()
+    expect(screen.queryByText('No in-range contacts')).toBeNull()
   })
 
   it('renders the em-dash placeholder for every missing field without skipping the row', () => {
@@ -173,7 +201,7 @@ describe('AircraftDetailPanel', () => {
     )
     const pinned = screen.getByTestId('radar-detail-pinned')
     expect(pinned).toBeInTheDocument()
-    expect(screen.getByText('No aircraft selected')).toBeInTheDocument()
+    expect(screen.getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
     // No detail grid when nothing is selected.
     expect(screen.queryByText('Squawk')).toBeNull()
   })
@@ -186,7 +214,7 @@ describe('AircraftDetailPanel', () => {
         selectedIcao="ZZZ999"
       />
     )
-    expect(screen.getByText('No aircraft selected')).toBeInTheDocument()
+    expect(screen.getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
   })
 
   it('shows the full detail grid when a matching aircraft is selected', () => {
@@ -218,7 +246,7 @@ describe('AircraftDetailPanel', () => {
     expect(pinned.getByText('270°')).toBeInTheDocument()
     expect(pinned.getByText('450kt')).toBeInTheDocument()
     expect(pinned.getByText('Climbing')).toBeInTheDocument()
-    expect(screen.queryByText('No aircraft selected')).toBeNull()
+    expect(screen.queryByText('Select an aircraft on the scope or in the list')).toBeNull()
   })
 
   it('renders the em-dash for missing fields inside the pinned detail grid', () => {

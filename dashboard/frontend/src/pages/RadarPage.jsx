@@ -4,7 +4,7 @@ import HeaderBar from '../components/HeaderBar.jsx'
 import RadarScopePanel from '../components/RadarScopePanel.jsx'
 import AircraftDetailPanel from '../components/AircraftDetailPanel.jsx'
 import PathPredictionPanel from '../components/PathPredictionPanel.jsx'
-import { isValidContact, isAdsbFrequency } from '../components/radar/projection.js'
+import { hasPosition, isValidContact, isAdsbFrequency } from '../components/radar/projection.js'
 import './RadarPage.css'
 
 // Sole source of truth for max displayed range. Passed down to
@@ -21,14 +21,15 @@ const MAX_RANGE_NM = 40
  * to AppRouter.jsx, which mounts this page for /radar instead of the main
  * dashboard App.
  *
- * Shared navigation sits above this page's title, contact count and
- * range readout. RadarScopePanel no longer renders its own
+ * Shared navigation sits above this page's title, contact count,
+ * range readout and secondary count of aircraft heard without a position.
+ * RadarScopePanel no longer renders its own
  * internal header (Phase 50 dedup fix, was TD-49-6: two independent
  * computations of the same contact count could silently disagree).
  * Both this page's contactCount and RadarScopePanel's contacts filter
  * now call the same isValidContact() function from projection.js, so
  * there is exactly one place the "valid, in-range contact" rule lives.
- * The shared isAdsbFrequency() gate keeps the count at zero off frequency.
+ * The shared isAdsbFrequency() gate keeps both counts at zero off frequency.
  *
  * Passive receive display only — no TX capability.
  */
@@ -66,11 +67,18 @@ export default function RadarPage() {
     return () => document.body.classList.remove('radar-page')
   }, [])
 
-  // Header count uses the scope's shared frequency gate and contact rule.
-  // Retained aircraft data must not produce a count while tuned elsewhere.
+  // Header contact count uses the scope's shared contact rule. Both header
+  // counts use its frequency gate so retained data is not counted off frequency.
   const contactCount = useMemo(() => (
     !isAdsbFrequency(effectiveFocusedFreq) ? 0 : Object.values(adsbAircraft || {})
       .filter((ac) => isValidContact(ac, MAX_RANGE_NM))
+      .length
+  ), [adsbAircraft, effectiveFocusedFreq])
+
+  // Position availability is independent of whether an aircraft is in range.
+  const heardNoPosition = useMemo(() => (
+    !isAdsbFrequency(effectiveFocusedFreq) ? 0 : Object.values(adsbAircraft || {})
+      .filter((ac) => !hasPosition(ac))
       .length
   ), [adsbAircraft, effectiveFocusedFreq])
 
@@ -88,6 +96,11 @@ export default function RadarPage() {
           <span className="radar-header-stat">
             {contactCount} CONTACTS · {MAX_RANGE_NM}NM
           </span>
+          {heardNoPosition > 0 && (
+            <span className="radar-header-stat radar-header-stat-secondary">
+              {heardNoPosition} HEARD · NO POSITION
+            </span>
+          )}
         </div>
       </header>
       <div className="radar-scope-container">

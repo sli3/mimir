@@ -59,6 +59,11 @@ body.radar-page::before {
   letter-spacing: 1px;
 }
 
+.radar-header-stat-secondary {
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
+
 .radar-scope-container {
   grid-row: 3;
   position: relative;

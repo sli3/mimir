@@ -21,15 +21,14 @@ const makeTrailsRef = (entries = {}) => ({
 
 describe('PathPredictionPanel', () => {
   describe('no-selection state', () => {
-    it('renders the placeholder with exact copy when selectedIcao is null', () => {
+    it('renders an empty placeholder when selectedIcao is null', () => {
       render(
         <PathPredictionPanel adsbAircraft={{}} selectedIcao={null} />
       )
-      // Verbatim copy match with AircraftDetailPanel's placeholder
-      // (mirrors AircraftDetailPanel.test.jsx's assertion).
+      // The selection prompt lives only in AircraftDetailPanel.
       const placeholder = screen.getByTestId('radar-prediction-placeholder')
       expect(placeholder).toBeInTheDocument()
-      expect(placeholder.textContent).toBe('No aircraft selected')
+      expect(placeholder.textContent).toBe('')
     })
   })
 
@@ -216,7 +215,7 @@ describe('PathPredictionPanel', () => {
         )
       }).not.toThrow()
       expect(screen.getByTestId('radar-prediction-placeholder').textContent)
-        .toBe('No aircraft selected')
+        .toBe('')
     })
 
     it('renders the no-selection state when adsbAircraft is undefined (default)', () => {

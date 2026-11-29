@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 
-import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency } from '../components/radar/projection.js'
+import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency, hasPosition } from '../components/radar/projection.js'
 import RadarScopePanel from '../components/RadarScopePanel.jsx'
 import { derivePredictionVector, projectPosition } from '../utils/pathPrediction.js'
 
@@ -18,6 +18,31 @@ const r2 = (n) => Number(n.toFixed(2))
 const TUNED_FREQ = 1_090_000_000
 
 describe('projection', () => {
+  it.each([
+    { bearing_deg: 0, range_nm: 0 },
+    { bearing_deg: 45, range_nm: 10 },
+    { bearing_deg: 90, range_nm: 50 },
+  ])('recognises finite numeric position fields regardless of scope range %j', (ac) => {
+    expect(hasPosition(ac)).toBe(true)
+  })
+
+  it.each([
+    { bearing_deg: null, range_nm: 10 },
+    { bearing_deg: undefined, range_nm: 10 },
+    { bearing_deg: NaN, range_nm: 10 },
+    { bearing_deg: Infinity, range_nm: 10 },
+    { bearing_deg: -Infinity, range_nm: 10 },
+    { bearing_deg: '45', range_nm: 10 },
+    { bearing_deg: 45, range_nm: null },
+    { bearing_deg: 45, range_nm: undefined },
+    { bearing_deg: 45, range_nm: NaN },
+    { bearing_deg: 45, range_nm: Infinity },
+    { bearing_deg: 45, range_nm: -Infinity },
+    { bearing_deg: 45, range_nm: '10' },
+  ])('rejects missing, non-finite or non-numeric position fields %j', (ac) => {
+    expect(hasPosition(ac)).toBe(false)
+  })
+
   it.each([null, undefined, 0, NaN, 98_000_000, 1_087_999_999, 1_092_000_001])(
     'rejects non-ADS-B frequency %s with a boolean result', (freqHz) => {
       expect(isAdsbFrequency(freqHz)).toBe(false)

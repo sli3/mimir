@@ -80,6 +80,50 @@ describe('RadarPage', () => {
     expect(screen.getByText('0 CONTACTS · 40NM')).toBeInTheDocument()
   })
 
+  it('shows the heard stat only while tuned, preserving the contacts text', () => {
+    const adsbAircraft = {
+      ABC123: { icao: 'ABC123', bearing_deg: 45, range_nm: 10 },
+      DEF456: { icao: 'DEF456', bearing_deg: null, range_nm: null },
+    }
+    useSocket.mockReturnValue(makeMock({
+      adsbAircraft,
+      systemStats: { active_frequency_hz: 1_090_000_000 },
+    }))
+    const { rerender } = render(<RadarPage />)
+    expect(screen.getByText('1 HEARD · NO POSITION')).toHaveClass('radar-header-stat-secondary')
+    expect(screen.getByText('1 CONTACTS · 40NM')).toBeInTheDocument()
+
+    useSocket.mockReturnValue(makeMock({
+      adsbAircraft,
+      systemStats: { active_frequency_hz: 98_000_000 },
+    }))
+    rerender(<RadarPage />)
+    expect(screen.queryByText(/HEARD · NO POSITION/)).toBeNull()
+    expect(screen.getByText('0 CONTACTS · 40NM')).toBeInTheDocument()
+    // The detail panel receives no frequency prop, so its empty list still
+    // reports heard aircraft while the header is gated by tuning.
+    useSocket.mockReturnValue(makeMock({
+      adsbAircraft: { DEF456: adsbAircraft.DEF456 },
+      systemStats: { active_frequency_hz: 98_000_000 },
+    }))
+    rerender(<RadarPage />)
+    expect(screen.getByText('1 heard, no position yet')).toBeInTheDocument()
+    expect(screen.queryByText(/HEARD · NO POSITION/)).toBeNull()
+  })
+
+  it('omits the heard stat when all aircraft have positions, including out-of-range aircraft', () => {
+    useSocket.mockReturnValue(makeMock({
+      systemStats: { active_frequency_hz: 1_090_000_000 },
+      adsbAircraft: {
+        ABC123: { icao: 'ABC123', bearing_deg: 45, range_nm: 10 },
+        DEF456: { icao: 'DEF456', bearing_deg: 90, range_nm: 50 },
+      },
+    }))
+    render(<RadarPage />)
+    expect(screen.queryByText(/HEARD · NO POSITION/)).toBeNull()
+    expect(screen.getByText('1 CONTACTS · 40NM')).toBeInTheDocument()
+  })
+
   it('passes maxRangeNm down to RadarScopePanel explicitly', () => {
     // Phase 50 regression guard: RadarPage must pass its MAX_RANGE_NM
     // constant to RadarScopePanel rather than relying on the two
@@ -133,16 +177,16 @@ describe('RadarPage', () => {
 
     // Initially: no selection, placeholder visible.
     const pinned = screen.getByTestId('radar-detail-pinned')
-    expect(within(pinned).getByText('No aircraft selected')).toBeInTheDocument()
+    expect(within(pinned).getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
 
     // Click the row: aircraft selected, pinned card shows its data.
     fireEvent.click(screen.getByTestId('radar-detail-row'))
     expect(within(pinned).getByText('ABC123')).toBeInTheDocument()
-    expect(within(pinned).queryByText('No aircraft selected')).toBeNull()
+    expect(within(pinned).queryByText('Select an aircraft on the scope or in the list')).toBeNull()
 
     // Click the SAME row again: deselected, placeholder returns.
     fireEvent.click(screen.getByTestId('radar-detail-row'))
-    expect(within(pinned).getByText('No aircraft selected')).toBeInTheDocument()
+    expect(within(pinned).getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
     expect(within(pinned).queryByText('ICAO')).toBeNull()
   })
 })

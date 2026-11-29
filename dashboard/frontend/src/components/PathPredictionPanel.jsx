@@ -40,7 +40,9 @@ const HIGH_TURN_RATE_DEG_PER_SEC = 3.0
  * it a third time here was redundant.
  *
  * Three render states, mirroring the AircraftDetailPanel pattern:
- *   1. No selection (or the selected ICAO is gone) — placeholder text.
+ *   1. No selection (or the selected ICAO is gone): an empty placeholder.
+ *      A selection failing the valid-contact rule retains its current-position
+ *      message instead.
  *   2. Selection but fewer than 2 trail fixes — "gathering" text, with
  *      the anomaly strip as a sibling below .radar-prediction-main.
  *   3. Selection with 2+ trail fixes — prediction glyph + anomaly strip
@@ -107,23 +109,17 @@ export default function PathPredictionPanel({
   }, [selectedIcao, adsbAircraft]) // eslint-disable-line react-hooks/exhaustive-deps
   // trailsRef is a stable ref; including it would not change memo hits.
 
-  // State 1: no selection, selected aircraft gone, or — spec "your
-  // call" decision — the selected aircraft currently carries no valid
-  // position (a passthrough frame). An aircraft with no current
-  // position is not a valid contact by the existing projection.js rule,
-  // and extrapolating from a frame with no position would be
-  // meaningless, so it renders the no-selection placeholder. The text
-  // differs from the plain "nothing selected" case so the operator can
-  // tell the two apart.
+  // No selection or a missing selected aircraft leaves an empty placeholder;
+  // AircraftDetailPanel owns the selection prompt. A selected aircraft failing
+  // isValidContact (missing position or outside the displayed range) keeps the
+  // current-position message, since prediction requires a valid contact.
   if (!selected) {
     return (
       <div className="radar-prediction-panel">
         <div
           className="radar-prediction-placeholder"
           data-testid="radar-prediction-placeholder"
-        >
-          No aircraft selected
-        </div>
+        />
       </div>
     )
   }
