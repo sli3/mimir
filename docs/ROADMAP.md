@@ -21,6 +21,24 @@ over any recalled memory.
 
 ## Recently completed
 
+### Phase 77 — Glass cockpit redesign, part 1 of 4: design tokens and fonts
+
+**Goal:** Recolour and retype the dashboard to the "glass cockpit" look Prin chose from claude.ai mock-ups, with no layout, canvas, data or radio change (rf#107, on branch `ui/glass-cockpit-foundation`).
+
+**Delivered:**
+- `dashboard/frontend/src/theme/glass-cockpit.css` (new): the mock-up's colour, surface, radius, spacing, font and size tokens (`--fs-label` 12px, `--fs-body` 14px, `--fs-title` 22px), with every older token name kept as an alias of a new one (`--neon-magenta` now resolves to the accent), single-hue waterfall ramp variables, a `.num` class, and no scanline overlay. `src/main.jsx` imports it instead of `cyberpunk.css`, which stays in the repo unimported.
+- Fonts self-hosted through `@fontsource-variable/instrument-sans` and `@fontsource-variable/jetbrains-mono`, imported in `src/main.jsx`. `index.html` now loads only Press Start 2P from Google Fonts.
+- `src/tests/themeTokens.test.js` reads the new theme and checks dim-text contrast of at least 4.5:1 on `--bg` and the three surface tokens.
+- `.stitch/DESIGN.md` colour and typography sections describe the new tokens and fonts.
+
+**Not changed by design:** the waterfall still draws from hard-coded stops in `src/utils/colourmap.js`, and canvas colours stay hard-coded, until part 3.
+
+**Next parts:** rf#108 layout, rf#109 high-resolution canvases, rf#110 radar, replay and vector space pages.
+
+**Test counts:** 2269 passing (1678 pytest + 591 Vitest), 0 failures.
+
+(awaiting hardware check)
+
 ### Phase 76 — Demo Mode (--demo flag) for scan.py ✅
 
 **Goal:** Let operators run the full, genuinely live, interactive Mimir dashboard against a looping replayed SigMF capture with no SDR hardware attached and no live network dependency on the yubaba LLM server (cached responses instead). Built for SDR Conference 2026 (Flinders University, Adelaide, 29 Sep–2 Oct) so the operator can take real questions from the audience and click through the dashboard interactively, instead of playing back pre-recorded video.
