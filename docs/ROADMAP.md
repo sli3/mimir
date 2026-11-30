@@ -21,6 +21,24 @@ over any recalled memory.
 
 ## Recently completed
 
+### Phase 78 — Glass cockpit redesign, part 2 of 4: layout
+
+**Goal:** Move the dashboard layout, shapes and components onto the Phase 77 tokens to match the glass cockpit mock-ups, with no canvas, data, SocketIO or radio change (rf#108, on branch `ui/glass-cockpit-foundation`).
+
+**Delivered:**
+- `dashboard/frontend/src/theme/glass-cockpit.css`: a `gc-` layout and component section built from the existing tokens: `.gc-page` (scrolls with `overflow-y: auto`), framed groups (`.gc-group`, `.gc-group-title`), cards, key/value rows, badges, stat tiles, buttons, the nav pills (`.gc-nav-pill`) and the band bar (`.gc-band-bar`). The waterfall slot `.gc-waterfall` has a fixed 360px height.
+- `pages/DashboardPage.jsx`: a scrolling page with the band bar at the top, then four framed groups: "Live signal" (waterfall, spectrometer, AI reasoning) beside "Signal record" (signal details, capture result), "Decoded messages" and "System" (system status tiles beside signal history).
+- `components/HeaderBar.jsx`, shared by all four pages: the MIMIR wordmark in Press Start 2P, a "Receive only" badge, title-case page pills (Dashboard, Radar, Vector space, Replay) and the clock.
+- The band bar, signal details, capture result, system status, stat tiles, signal history, AI reasoning, decoded messages, capture and record components moved their static inline styles to the new classes, with sans title-case labels.
+- The dead scanline suppression rules were removed from `RadarPage.css`, `ReplayPage.css` and `VectorSpacePage.css`.
+- Tests updated for the new label text, plus App tests for the "Receive only" badge and the four group titles. `.stitch/DESIGN.md` describes the new layout.
+
+**Next parts:** rf#109 high-resolution canvases, rf#110 radar, replay and vector space pages.
+
+**Test counts:** 2270 passing (1678 pytest + 592 Vitest), 0 failures.
+
+(awaiting hardware check)
+
 ### Phase 77 — Glass cockpit redesign, part 1 of 4: design tokens and fonts
 
 **Goal:** Recolour and retype the dashboard to the "glass cockpit" look Prin chose from claude.ai mock-ups, with no layout, canvas, data or radio change (rf#107, on branch `ui/glass-cockpit-foundation`).
