@@ -5,63 +5,93 @@ description: >-
   spectrum scanner: dark CRT terminal surfaces, neon accent colours,
   and an all-monospace type system across three routes.
 colors:
-  primary: "{colors.neon-cyan}"
-  bg-root: "#080F14"
-  bg-panel: "#0A1520"
-  bg-header: "#050C11"
-  bg-deep: "#030810"
-  border: "#1A3040"
-  border-active: "#00FFFF"
-  border-alert: "#FF4444"
-  neon-cyan: "#00FFFF"
-  neon-green: "#00FF88"
-  neon-amber: "#FFCC00"
-  neon-magenta: "#FF66FF"
-  neon-red: "#FF4444"
-  text-primary: "#C8D8E0"
-  text-dim: "#4A7A90"
-  text-bright: "#aaddff"
-  wf-noise: "#030810"
-  wf-weak: "#003050"
-  wf-low: "#006080"
-  wf-mid: "#00A0C0"
-  wf-signal: "#00E0E0"
-  wf-strong: "#FFCC00"
-  wf-peak: "#FF4400"
+  primary: "{colors.accent}"
+  bg: "#0C1218"
+  surface-1: "#121A22"
+  surface-2: "#18222C"
+  surface-3: "#212D39"
+  surface-frame: "#0F161D"
+  line: "rgba(160,190,220,.10)"
+  line-strong: "rgba(160,190,220,.18)"
+  text: "#E6EDF3"
+  text-dim: "#8FA1B3"
+  accent: "#49D3E8"
+  accent-ink: "#06222B"
+  ok: "#3DDC97"
+  warn: "#F2B544"
+  alert: "#F2706B"
+  bg-root: "{colors.bg}"
+  bg-panel: "{colors.surface-1}"
+  bg-header: "{colors.surface-frame}"
+  bg-deep: "#0A0F14"
+  border: "{colors.line}"
+  border-active: "{colors.accent}"
+  border-alert: "{colors.alert}"
+  neon-cyan: "{colors.accent}"
+  neon-green: "{colors.ok}"
+  neon-amber: "{colors.warn}"
+  neon-magenta: "{colors.accent}"
+  neon-red: "{colors.alert}"
+  text-primary: "{colors.text}"
+  text-bright: "#FFFFFF"
+  wf-noise: "#0C1218"
+  wf-weak: "#0E2734"
+  wf-low: "#105A70"
+  wf-mid: "#2A97AD"
+  wf-signal: "#49D3E8"
+  wf-strong: "#9BE9F4"
+  wf-peak: "#D6F7FC"
   wf-hot: "#FFFFFF"
-  neon-white: "#ffffff"
+  neon-white: "#FFFFFF"
+  panel: "{colors.bg-panel}"
+  panel-header: "{colors.bg-header}"
 typography:
+  font-sans:
+    fontFamily: Instrument Sans Variable
+    fallback: system-ui, sans-serif
+  font-mono:
+    fontFamily: JetBrains Mono Variable
+    fallback: ui-monospace, monospace
+  font-display: "{typography.font-sans}"
+  font-data: "{typography.font-mono}"
+  fs-label: 12px
+  fs-body: 14px
+  fs-title: 22px
+  body:
+    fontFamily: Instrument Sans Variable
+    fontSize: 14px
+    fontWeight: 400
   mimir-logo:
     fontFamily: Press Start 2P
     fontSize: 14px
     fontWeight: 700
     letterSpacing: 3px
   page-h1:
-    fontFamily: Share Tech Mono
-    fontSize: 18px
+    fontFamily: Instrument Sans Variable
+    fontSize: 22px
     fontWeight: 400
     letterSpacing: 2px
   data-mono:
-    fontFamily: Share Tech Mono
+    fontFamily: JetBrains Mono Variable
     fontSize: 14px
     fontWeight: 400
   details-value:
-    fontFamily: Share Tech Mono
-    fontSize: 13px
+    fontFamily: JetBrains Mono Variable
+    fontSize: 14px
     fontWeight: 700
   section-header:
-    fontFamily: Share Tech Mono
-    fontSize: 11px
+    fontFamily: Instrument Sans Variable
+    fontSize: 12px
     fontWeight: 400
     letterSpacing: 2px
   label-caps:
-    fontFamily: Share Tech Mono
-    fontSize: 10px
+    fontFamily: Instrument Sans Variable
+    fontSize: 12px
     fontWeight: 400
     letterSpacing: 1px
   micro-label:
-    fontFamily: Share Tech Mono
-    fontSize: 9px
+    fontFamily: Instrument Sans Variable
+    fontSize: 12px
     fontWeight: 400
     letterSpacing: 1px
 rounded:
@@ -154,73 +184,82 @@ glow is confined to thin box-shadows on active borders.
 
 ## Colors
 
-The palette lives entirely in `dashboard/frontend/src/theme/cyberpunk.css`
-as CSS custom properties on `:root`, grouped into background layers,
-borders, neon accents, text, and an eight-stop waterfall ramp.
+The glass cockpit mock-up supplies the tokens in
+`dashboard/frontend/src/theme/glass-cockpit.css`, declared on `:root`.
+The previous `cyberpunk.css` stays unimported for switching back.
 
 Background layers:
 
-- **bg-root (#080F14):** Page background, the deepest working surface.
-- **bg-panel (#0A1520):** Right-column panel stack and message cards.
-- **bg-header (#050C11):** Section headers, top bar, and band nav chrome.
-- **bg-deep (#030810):** Deepest layer, shared with the waterfall noise floor.
+- **bg (#0C1218):** Page background.
+- **surface-1 (#121A22):** First panel surface.
+- **surface-2 (#18222C):** Raised working surface.
+- **surface-3 (#212D39):** Highest working surface.
+- **surface-frame (#0F161D):** Header and frame chrome.
 
 Borders:
 
-- **border (#1A3040):** Default hairline between panels and tiles.
-- **border-active (#00FFFF):** Focused or active control outline.
-- **border-alert (#FF4444):** Alert-state outline.
+- **line (rgba(160,190,220,.10)):** Default hairline.
+- **line-strong (rgba(160,190,220,.18)):** Stronger separator.
 
-Neon accents:
+Text and semantic colours:
 
-- **neon-cyan (#00FFFF):** Primary accent: headings, tuned states, links, data values.
-- **neon-green (#00FF88):** Healthy, confirmed, legal, or positive-margin states.
-- **neon-amber (#FFCC00):** Caution and counters (scan count, backlog, power).
-- **neon-magenta (#FF66FF):** AI subsystem markers (AI REASONING header, LLM stats, chroma distance).
-- **neon-red (#FF4444):** Alerts, anomalies, errors, and NOT-legal states.
+- **text (#E6EDF3):** Default text.
+- **text-dim (#8FA1B3):** Secondary text, targeting at least 4.5:1
+  contrast on bg, surface-1, surface-2 and surface-3.
+- **accent (#49D3E8):** Single cyan accent for controls and AI markers.
+- **accent-ink (#06222B):** Dark text for accent fills.
+- **ok (#3DDC97):** Healthy or confirmed states.
+- **warn (#F2B544):** Caution states.
+- **alert (#F2706B):** Alerts and errors.
 
-Text:
+Waterfall ramp tokens, from noise to peak: **wf-noise (#0C1218)**,
+**wf-weak (#0E2734)**, **wf-low (#105A70)**, **wf-mid (#2A97AD)**,
+**wf-signal (#49D3E8)**, **wf-strong (#9BE9F4)**,
+**wf-peak (#D6F7FC)** and **wf-hot (#FFFFFF)**. The canvas currently
+uses hard-coded stops in `src/utils/colourmap.js`; part 3 will connect
+these variables to the waterfall.
 
-- **text-primary (#C8D8E0):** Default body and readout text.
-- **text-dim (#4A7A90):** Labels, subtitles, idle states, and placeholders.
-- **text-bright (#aaddff):** Emphasised text variant (legacy token).
+Legacy aliases preserve existing component styles:
 
-Waterfall ramp (noise to peak):
+- `bg-root` maps to `bg`, `bg-panel` to `surface-1`, and `bg-header`
+  to `surface-frame`; `bg-deep` remains a separate **#0A0F14** layer.
+- `border` maps to `line`, `border-active` to `accent`, and
+  `border-alert` to `alert`.
+- `neon-cyan` and `neon-magenta` both map to `accent`. Places using
+  magenta, including low AI confidence and chroma distance, now use cyan.
+- `neon-green`, `neon-amber` and `neon-red` map to `ok`, `warn` and `alert`.
+- `text-primary` maps to `text`; `text-bright` and `neon-white` are **#FFFFFF**.
+- `panel` maps to `bg-panel`, and `panel-header` maps to `bg-header`.
 
-- **wf-noise (#030810):** Noise floor.
-- **wf-weak (#003050):** Weak energy.
-- **wf-low (#006080):** Low energy.
-- **wf-mid (#00A0C0):** Mid energy.
-- **wf-signal (#00E0E0):** Signal present.
-- **wf-strong (#FFCC00):** Strong signal.
-- **wf-peak (#FF4400):** Peak energy.
-- **wf-hot (#FFFFFF):** Maximum, white-hot.
-
-Legacy aliases kept for backward compatibility: `panel`, `panel-header`,
-and `bg` alias the background tokens, `text` aliases `text-primary`,
-and **neon-white (#ffffff)** duplicates the waterfall hot stop.
+Shape and spacing tokens are available for part 2: `radius` is 12px,
+`radius-sm` is 8px, and `space-1`, `space-2`, `space-3`, `space-4`
+and `space-6` are 4px, 8px, 12px, 16px and 24px respectively.
+They do not apply new layout or corner rules in part 1.
 
 ## Typography
 
-Two font families carry the whole interface, both monospace. Share
-Tech Mono (with Courier New fallback) is the universal workhorse,
-assigned to both the `--font-display` and `--font-data` custom
-properties, so headings, labels, data readouts, and body text all
-share one voice. The single exception is the MIMIR logo in the top
-header, set in Press Start 2P at 14px, bold, with 3px letter-spacing:
-a pixel-font brand mark that breaks the grid on purpose.
+Dashboard fonts are self-hosted through Fontsource and imported before
+the theme so they work offline. `--font-sans` is **Instrument Sans Variable**
+with `system-ui, sans-serif` fallbacks; `--font-mono` is
+**JetBrains Mono Variable** with `ui-monospace, monospace` fallbacks.
+The legacy `--font-display` alias resolves to `--font-sans`, and
+`--font-data` resolves to `--font-mono`.
 
-The scale is compact and terminal-like. Body text sits at 14px.
-Section headers and subtitles run at 11px with 2px letter-spacing.
-Dense labels drop to 10px (details rows, badges) and 9px (stat-tile
-labels), always uppercase with 1px letter-spacing. Data values in
-the SIGNAL DETAILS panel are 13px bold and colour-keyed by meaning.
-Page-level H1s on /vectordb and /radar are 18px, regular weight,
-2px letter-spacing, in neon-cyan. Line-height is only loosened where
-prose appears: 1.4 in the operator tooltip, 1.5 in vector-page
-messages.
+The type tokens are `--fs-label` at **12px**, `--fs-body` at **14px**,
+and `--fs-title` at **22px**. The body uses the sans family and body
+size token. Existing component size overrides remain until part 2;
+the front-matter typography entries describe the new token scale.
+The `.num` utility supplies the mono family with tabular numerals
+and slashed zero for numeric readouts, ready for part 2.
+
+The MIMIR logo continues to use **Press Start 2P**, 14px bold with
+3px letter-spacing, through the remaining Google Fonts link until
+part 2. Share Tech Mono is no longer requested remotely; its page
+stylesheet fallbacks are superseded by the defined data-font alias.
 
 ## Layout
+
+The layout, shapes and components sections still describe the old layout until part 2 of the glass cockpit redesign.
 
 Every route is a fixed 100vw x 100vh shell with `overflow: hidden`;
 nothing scrolls at the page level, only panel interiors. The main

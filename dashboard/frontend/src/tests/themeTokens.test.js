@@ -2,14 +2,16 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-// npm runs this suite from dashboard/frontend, so resolve the CSS from there.
-const css = readFileSync(resolve(process.cwd(), 'src/theme/cyberpunk.css'), 'utf8')
+// npm runs from dashboard/frontend; check the active glass cockpit theme.
+const css = readFileSync(resolve(process.cwd(), 'src/theme/glass-cockpit.css'), 'utf8')
 
-/** Read a theme declaration, allowing aligned whitespace and trailing comments. */
+/** Read exactly one declaration, matching the full token name at line start. */
 function readToken(name) {
-  const match = css.match(new RegExp(`${name}\\s*:\\s*([^;]+);`))
-  if (!match) throw new Error(`Missing theme token: ${name}`)
-  return match[1].trim()
+  const matches = [...css.matchAll(new RegExp(`^\\s*${name}\\s*:\\s*([^;]+);`, 'gm'))]
+  if (matches.length !== 1) {
+    throw new Error(`Expected exactly one theme token: ${name}; found ${matches.length}`)
+  }
+  return matches[0][1].trim()
 }
 
 /** Convert a six-digit hex colour to WCAG 2 relative luminance. */
@@ -25,14 +27,16 @@ function relativeLuminance(hex) {
 }
 
 describe('theme readability tokens', () => {
-  it('gives dim text at least 4.5:1 contrast against the panel background', () => {
-    const text = relativeLuminance(readToken('--text-dim'))
-    const background = relativeLuminance(readToken('--bg-panel'))
-    const contrast = (Math.max(text, background) + 0.05)
-      / (Math.min(text, background) + 0.05)
+  it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
+    'gives dim text at least 4.5:1 contrast against %s', (surface) => {
+      const text = relativeLuminance(readToken('--text-dim'))
+      const background = relativeLuminance(readToken(surface))
+      const contrast = (Math.max(text, background) + 0.05)
+        / (Math.min(text, background) + 0.05)
 
-    expect(contrast).toBeGreaterThanOrEqual(4.5)
-  })
+      expect(contrast).toBeGreaterThanOrEqual(4.5)
+    }
+  )
 
   it('keeps the minimum label size at least 11 px', () => {
     const labelSize = readToken('--fs-label')

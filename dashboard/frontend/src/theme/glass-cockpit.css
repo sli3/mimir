@@ -1,0 +1,191 @@
+/* Glass cockpit theme, with token values from the glass cockpit mock-up.
+ * cyberpunk.css is kept unimported so the dashboard can switch back.
+ */
+:root {
+  /* Background layers and borders */
+  --bg:             #0C1218;
+  --surface-1:      #121A22;
+  --surface-2:      #18222C;
+  --surface-3:      #212D39;
+  --surface-frame:  #0F161D;
+  --line:           rgba(160, 190, 220, .10);
+  --line-strong:    rgba(160, 190, 220, .18);
+
+  /* Text and semantic colours */
+  --text:           #E6EDF3;
+  /* Dim text targets at least 4.5:1 on the background and all three surfaces. */
+  --text-dim:       #8FA1B3;
+  --accent:         #49D3E8;
+  --accent-ink:     #06222B;
+  --ok:             #3DDC97;
+  --warn:           #F2B544;
+  --alert:          #F2706B;
+
+  /* Shape and spacing tokens are available for part 2. */
+  --radius:         12px;
+  --radius-sm:      8px;
+  --space-1:        4px;
+  --space-2:        8px;
+  --space-3:        12px;
+  --space-4:        16px;
+  --space-6:        24px;
+
+  /* Self-hosted typography; labels must not go below the label-size token. */
+  --font-sans:      'Instrument Sans Variable', system-ui, sans-serif;
+  --font-mono:      'JetBrains Mono Variable', ui-monospace, monospace;
+  --fs-label:       12px;
+  --fs-body:        14px;
+  --fs-title:       22px;
+
+  /* The waterfall currently draws from hard-coded stops in src/utils/colourmap.js.
+   * These variables take effect only when part 3 wires them in.
+   */
+  --wf-noise:       #0C1218;
+  --wf-weak:        #0E2734;
+  --wf-low:         #105A70;
+  --wf-mid:         #2A97AD;
+  --wf-signal:      #49D3E8;
+  --wf-strong:      #9BE9F4;
+  --wf-peak:        #D6F7FC;
+  --wf-hot:         #FFFFFF;
+
+  /* Legacy aliases keep existing component styles working with the new palette. */
+  --bg-root:        var(--bg);
+  --bg-panel:       var(--surface-1);
+  --bg-header:      var(--surface-frame);
+  --bg-deep:        #0A0F14;
+  --border:         var(--line);
+  --border-active:  var(--accent);
+  --border-alert:   var(--alert);
+  --neon-cyan:      var(--accent);
+  --neon-green:     var(--ok);
+  --neon-amber:     var(--warn);
+  --neon-red:       var(--alert);
+  --neon-magenta:   var(--accent);
+  --neon-white:     #FFFFFF;
+  --text-primary:   var(--text);
+  --text-bright:    #FFFFFF;
+  --font-display:   var(--font-sans);
+  --font-data:      var(--font-mono);
+  --panel:          var(--bg-panel);
+  --panel-header:   var(--bg-header);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  overflow: hidden;
+  height: 100vh;
+}
+
+/* Numeric readouts adopt this utility in part 2. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Manual capture button (manual capture build)                        */
+/* Sits directly under the spectrum view it captures from.             */
+/* ------------------------------------------------------------------ */
+
+.manual-capture {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 10px;
+  background: var(--bg-header);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.manual-capture-button {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--neon-cyan);
+  background: rgba(73, 211, 232, 0.08);
+  border: 1px solid var(--neon-cyan);
+  padding: 5px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.manual-capture-button:hover:not(:disabled) {
+  background: rgba(73, 211, 232, 0.18);
+}
+
+.manual-capture-button:disabled {
+  color: var(--text-dim);
+  border-color: var(--text-dim);
+  background: transparent;
+  cursor: default;
+  animation: blink 1.2s infinite;
+}
+
+.manual-capture-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-family: var(--font-data);
+}
+
+.manual-capture-verdict {
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.manual-capture-verdict-wide {
+  color: var(--neon-green);
+}
+
+.manual-capture-verdict-burst {
+  color: var(--neon-amber);
+}
+
+.manual-capture-verdict-narrow {
+  color: var(--neon-magenta);
+}
+
+.manual-capture-verdict-fallback {
+  color: var(--text-bright);
+}
+
+.manual-capture-numbers {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.manual-capture-file {
+  font-size: 10px;
+  color: var(--text-dim);
+  word-break: break-all;
+}
+
+.manual-capture-result-error {
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: var(--neon-red);
+}
