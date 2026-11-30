@@ -37,8 +37,6 @@ over any recalled memory.
 
 **Test counts:** 2270 passing (1678 pytest + 592 Vitest), 0 failures.
 
-(awaiting hardware check)
-
 ### Phase 77 — Glass cockpit redesign, part 1 of 4: design tokens and fonts
 
 **Goal:** Recolour and retype the dashboard to the "glass cockpit" look Prin chose from claude.ai mock-ups, with no layout, canvas, data or radio change (rf#107, on branch `ui/glass-cockpit-foundation`).
