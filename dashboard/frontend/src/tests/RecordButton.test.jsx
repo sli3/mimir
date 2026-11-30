@@ -150,7 +150,7 @@ describe('RecordButton', () => {
     render(<TestHarness />)
     const button = screen.getByTestId('record-button')
     expect(button).toBeInTheDocument()
-    expect(button).toHaveTextContent('RECORD')
+    expect(button).toHaveTextContent('Record')
     // Idle theme matches the existing manual-capture-button palette.
     expect(button.style.color).toBe('var(--neon-cyan)')
     expect(button.style.border).toBe('1px solid var(--neon-cyan)')
@@ -176,7 +176,7 @@ describe('RecordButton', () => {
     const button = screen.getByTestId('record-button')
     expect(button.style.color).toBe('var(--neon-red)')
     expect(button.style.border).toBe('1px solid var(--neon-red)')
-    expect(button).toHaveTextContent('RECORD')
+    expect(button).toHaveTextContent('Record')
     expect(screen.getByTestId('record-elapsed')).toBeInTheDocument()
   })
 

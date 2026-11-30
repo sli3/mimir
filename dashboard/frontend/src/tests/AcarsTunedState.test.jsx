@@ -54,6 +54,6 @@ describe('ACARS tuned state', () => {
   it('hides ACARS sub-panel when focusedFreq is null', () => {
     useSocket.mockReturnValue(makeMock(null))
     render(<App />)
-    expect(screen.queryByText('ACARS MESSAGES')).toBeNull()
+    expect(screen.queryByText('ACARS messages')).toBeNull()
   })
 })

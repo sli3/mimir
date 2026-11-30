@@ -1,10 +1,5 @@
 /* Replay page: fixed shared navigation and title above scrollable content. */
 
-/* Suppress the global scanline overlay while this page is mounted. */
-body.replay-page::before {
-  display: none;
-}
-
 .replay-shell {
   width: 100vw;
   height: 100vh;

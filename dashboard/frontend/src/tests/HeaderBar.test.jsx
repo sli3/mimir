@@ -6,17 +6,17 @@ import HeaderBar from '../components/HeaderBar.jsx'
 describe('HeaderBar', () => {
   it('links to all four pages', () => {
     render(<HeaderBar current="dashboard" />)
-    expect(screen.getByRole('link', { name: 'DASHBOARD' })).toHaveAttribute('href', '/')
-    expect(screen.getByRole('link', { name: 'RADAR' })).toHaveAttribute('href', '/radar')
-    expect(screen.getByRole('link', { name: 'VECTOR SPACE' })).toHaveAttribute('href', '/vectordb')
-    expect(screen.getByRole('link', { name: 'REPLAY' })).toHaveAttribute('href', '/replay')
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'Radar' })).toHaveAttribute('href', '/radar')
+    expect(screen.getByRole('link', { name: 'Vector space' })).toHaveAttribute('href', '/vectordb')
+    expect(screen.getByRole('link', { name: 'Replay' })).toHaveAttribute('href', '/replay')
   })
 
   it.each([
-    ['dashboard', 'DASHBOARD'],
-    ['radar', 'RADAR'],
-    ['vectordb', 'VECTOR SPACE'],
-    ['replay', 'REPLAY'],
+    ['dashboard', 'Dashboard'],
+    ['radar', 'Radar'],
+    ['vectordb', 'Vector space'],
+    ['replay', 'Replay'],
   ])('marks only %s as the current page', (current, label) => {
     render(<HeaderBar current={current} />)
     const currentLink = screen.getByRole('link', { name: label })

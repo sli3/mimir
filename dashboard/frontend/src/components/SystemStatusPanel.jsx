@@ -9,48 +9,29 @@ function getSdrColour(status) {
 }
 
 /**
- * Render system statistics in three rows of labelled stat cells.
+ * Render system statistics in a glass cockpit card with three rows of stat tiles.
  * Show DEMO in cyan, with live SDR status using its connection colour.
  * Props: systemStats.
  */
 export default function SystemStatusPanel({ systemStats }) {
   return (
-    <div style={{ flexShrink: 0 }}>
-      <div style={{
-        height: '28px',
-        background: 'var(--bg-header)',
-        borderBottom: '1px solid var(--border)',
-        padding: '0 10px',
-        display: 'flex',
-        alignItems: 'center',
-      }}>
-        <span style={{
-          fontSize: '11px',
-          color: 'var(--neon-cyan)',
-          letterSpacing: '2px',
-          fontFamily: 'var(--font-data)',
-        }}>
-          SYSTEM STATUS
+    <div className="gc-card gc-status-card">
+      <div className="gc-card-header">
+        <span className="gc-card-title">
+          System status
         </span>
       </div>
-      <div style={{ padding: '4px' }}>
-        <div style={{
-          display: 'grid',
-          gridTemplateRows: 'auto auto auto',
-          gap: '2px',
-          alignContent: 'start',
-          overflow: 'hidden',
-          height: '115px',
-        }}>
-          {/* Row 1 — SDR STATUS | ACTIVE FREQ */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+      <div className="gc-card-body">
+        <div className="gc-stats">
+          {/* Connection status and active frequency. */}
+          <div className="gc-stat-row gc-stat-row-two">
             <StatCell
-              label="SDR STATUS"
+              label="SDR status"
               value={systemStats?.hackrf_status?.replace(/_/g, ' ') || 'DISCONNECTED'}
               colour={getSdrColour(systemStats?.hackrf_status)}
             />
             <StatCell
-              label="ACTIVE FREQ"
+              label="Active frequency"
               value={systemStats?.active_frequency_hz
                   ? (systemStats.active_frequency_hz / 1e6).toFixed(3) + ' MHz'
                   : '---'}
@@ -58,36 +39,36 @@ export default function SystemStatusPanel({ systemStats }) {
             />
           </div>
 
-          {/* Row 2 — SCAN COUNT | BACKLOG | IN QUEUE */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px' }}>
+          {/* Scan, backlog and queue counters. */}
+          <div className="gc-stat-row gc-stat-row-three">
             <StatCell
-              label="SCAN COUNT"
+              label="Scan count"
               value={String(systemStats?.scan_count ?? 0).padStart(5, '0')}
               colour={'var(--neon-amber)'}
             />
             <StatCell
-              label="BACKLOG"
+              label="Backlog"
               value={String(systemStats?.last_backlog ?? 0).padStart(3, '0')}
               colour={'var(--neon-amber)'}
             />
             <StatCell
-              label="IN QUEUE"
+              label="In queue"
               value={String(systemStats?.queue_depth ?? 0).padStart(3, '0')}
               colour={'var(--neon-amber)'}
             />
           </div>
 
-          {/* Row 3 — LLM INFERENCE | CLASSIFIED */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+          {/* Model inference timing and classification count. */}
+          <div className="gc-stat-row gc-stat-row-two">
             <StatCell
-              label="LLM INFERENCE"
+              label="LLM inference"
               value={systemStats?.llm_last_inference_ms != null
                   ? Math.round(systemStats.llm_last_inference_ms) + ' ms'
                   : '--- ms'}
               colour={'var(--neon-magenta)'}
             />
             <StatCell
-              label="CLASSIFIED"
+              label="Classified"
               value={String(systemStats?.llm_call_count ?? 0).padStart(5, '0')}
               colour={'var(--neon-magenta)'}
             />

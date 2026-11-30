@@ -3,8 +3,15 @@ import { BAND_GROUPS } from '../constants/bands.js'
 import CaptureButton from './CaptureButton.jsx'
 import RecordButton from './RecordButton.jsx'
 
+const GROUP_LABELS = {
+  BROADCAST: 'Broadcast',
+  'AVIATION BAND': 'Aviation band',
+  MARITIME: 'Maritime',
+  'DATA / IoT': 'Data / IoT',
+}
+
 /**
- * Render band navigation with accessible unsupported-band status and tooltips.
+ * Render grouped glass cockpit band chips and capture controls with accessible tooltips.
  * Use the shared label size and keep unsupported bands greyed at 0.6 opacity.
  * Props: focusedFreq, focusFrequency, unsupportedBands, adsbAircraftList,
  * adsbAircraftHistory, customInput, setCustomInput, handleKeyDown, handleTune,
@@ -30,48 +37,17 @@ export default function BandNavBar({
   recordResult,
 }) {
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'row',
-      alignItems: 'center',
-      height: '56px',
-      flexShrink: 0,
-      background: 'var(--bg-header)',
-      borderBottom: '1px solid var(--border)',
-      padding: '0 8px',
-      gap: '0px',
-    }}>
+    <div className="gc-card gc-band-bar">
       {BAND_GROUPS.map((group, groupIdx) => (
         <React.Fragment key={group.label}>
           {groupIdx > 0 && (
-            <div style={{
-              width: '1px',
-              background: 'var(--border)',
-              alignSelf: 'stretch',
-              margin: '4px 8px',
-            }} />
+            <div className="gc-band-divider" />
           )}
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-          }}>
-            <span style={{
-              fontFamily: 'var(--font-data)',
-              fontSize: 'var(--fs-label)',
-              color: 'var(--text-dim)',
-              letterSpacing: '1px',
-              textTransform: 'uppercase',
-              marginBottom: '2px',
-              whiteSpace: 'nowrap',
-            }}>
-              {group.label}
+          <div className="gc-band-group">
+            <span className="gc-band-label">
+              {GROUP_LABELS[group.label]}
             </span>
-            <div style={{
-              display: 'flex',
-              flexDirection: 'row',
-              gap: '4px',
-            }}>
+            <div className="gc-band-chips">
               {group.bands.map((band) => {
                 // Exact match only — custom frequencies must not highlight named band buttons.
                 // isTuned() with its 2 MHz default margin causes adjacent bands (e.g. AVIATION
@@ -98,27 +74,11 @@ export default function BandNavBar({
                     title={isUnsupported ? unsupportedReason : undefined}
                     data-unsupported={isUnsupported ? 'true' : undefined}
                     aria-disabled={isUnsupported ? 'true' : undefined}
-                    style={{
-                      fontFamily: 'monospace',
-                      fontSize: '12px',
-                      padding: '2px 6px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      background: isUnsupported ? 'transparent' : (active ? 'rgba(0,255,255,0.07)' : 'transparent'),
-                      cursor: isUnsupported ? 'not-allowed' : 'pointer',
-                      letterSpacing: '1px',
-                      border: isUnsupported ? '1px solid var(--border)' : (active ? '1px solid var(--neon-cyan)' : '1px solid var(--border)'),
-                      color: isUnsupported ? 'var(--text-dim)' : (active ? 'var(--neon-cyan)' : 'var(--text-dim)'),
-                      opacity: isUnsupported ? 0.6 : 1,
-                    }}
+                    className={`gc-band-chip${active && !isUnsupported ? ' gc-band-chip-active' : ''}`}
+                    style={{ opacity: isUnsupported ? 0.6 : 1 }}
                   >
-                    <span>{band.label}{hasAdsb ? ' ●' : ''}</span>
-                    <span style={{
-                      fontSize: 'var(--fs-label)',
-                      color: 'var(--text-dim)',
-                      fontFamily: 'var(--font-data)',
-                    }}>
+                    <span>{band.label === 'AVIATION' ? 'Aviation' : band.label}{hasAdsb ? ' ●' : ''}</span>
+                    <span className="gc-band-frequency num">
                       {(band.freq_hz / 1e6).toFixed(3) + ' MHz'}
                     </span>
                   </button>
@@ -128,20 +88,9 @@ export default function BandNavBar({
           </div>
         </React.Fragment>
       ))}
-      <div style={{
-        marginLeft: 'auto',
-        display: 'flex',
-        flexDirection: 'row',
-        gap: '6px',
-        alignItems: 'center',
-      }}>
-        <span style={{
-          fontSize: '11px',
-          color: 'var(--text-dim)',
-          letterSpacing: '1px',
-          fontFamily: 'var(--font-data)',
-        }}>
-          CUSTOM MHz
+      <div className="gc-band-controls">
+        <span className="gc-label">
+          Custom MHz
         </span>
         <input
           type="text"
@@ -149,30 +98,13 @@ export default function BandNavBar({
           value={customInput}
           onChange={(e) => setCustomInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          style={{
-            background: 'var(--bg-header)',
-            border: '1px solid rgba(0,255,255,0.3)',
-            color: 'var(--neon-cyan)',
-            fontFamily: 'monospace',
-            fontSize: '12px',
-            padding: '3px 8px',
-            width: '100px',
-            outline: 'none',
-          }}
+          className="gc-input num"
         />
         <button
           onClick={handleTune}
-          style={{
-            border: '1px solid var(--neon-cyan)',
-            color: 'var(--neon-cyan)',
-            background: 'rgba(0,255,255,0.1)',
-            fontFamily: 'monospace',
-            fontSize: '12px',
-            padding: '3px 8px',
-            cursor: 'pointer',
-          }}
+          className="gc-button gc-button-primary"
         >
-          TUNE ▶
+          Tune
         </button>
         <CaptureButton onClick={handleCaptureClick} pending={capturePending} />
         <RecordButton
@@ -184,15 +116,7 @@ export default function BandNavBar({
         {recordResult && !recording && (
           <span
             data-testid="record-result"
-            style={{
-              fontFamily: 'var(--font-data)',
-              fontSize: '11px',
-              letterSpacing: '1px',
-              color: recordResult.status === 'ok'
-                ? 'var(--neon-cyan)'
-                : 'var(--neon-red)',
-              whiteSpace: 'nowrap',
-            }}
+            className="gc-record-result num" style={{ color: recordResult.status === 'ok' ? 'var(--neon-cyan)' : 'var(--neon-red)' }}
           >
             {recordResult.status === 'ok'
               ? `Recorded ${recordResult.duration_sec.toFixed(1)}s / ${recordResult.cycle_count} cycles${recordResult.cap_reached ? ' (stopped at memory cap)' : ''}`

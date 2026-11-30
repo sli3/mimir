@@ -31,7 +31,7 @@ describe('VectorSpacePage', () => {
   it('renders navigation, loading state and a legend inside the canvas container initially', () => {
     global.fetch = vi.fn(() => new Promise(() => {}))
     render(<VectorSpacePage />)
-    expect(screen.getByRole('link', { name: 'VECTOR SPACE' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Vector space' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText(/INITIALISING VECTOR STORE PROJECTION/)).toBeInTheDocument()
     expect(screen.getByRole('complementary').parentElement).toHaveClass('vector-canvas-container')
   })

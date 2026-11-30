@@ -47,6 +47,6 @@ describe('AIS tuned state', () => {
   it('hides AIS sub-panel when focusedFreq is null', () => {
     useSocket.mockReturnValue(makeMock(null))
     render(<App />)
-    expect(screen.queryByText('AIS VESSELS')).toBeNull()
+    expect(screen.queryByText('AIS vessels')).toBeNull()
   })
 })

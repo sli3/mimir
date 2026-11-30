@@ -338,7 +338,7 @@ describe('ReplayPage picker', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     render(<ReplayPage />)
-    expect(screen.getByRole('link', { name: 'REPLAY' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Replay' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('captures-loading')).toHaveTextContent('LOADING CAPTURES…')
     await act(async () => {
       deferred.resolveJson({ captures: [] })

@@ -1,9 +1,9 @@
 ---
 name: Mimir Dashboard
 description: >-
-  Cyberpunk operator-console design system for Mimir, a passive RF
-  spectrum scanner: dark CRT terminal surfaces, neon accent colours,
-  and an all-monospace type system across three routes.
+  Glass cockpit design system for Mimir, a passive RF spectrum scanner:
+  layered dark surfaces, rounded instrument cards, semantic accents,
+  sans labels and monospace numeric readouts across four routes.
 colors:
   primary: "{colors.accent}"
   bg: "#0C1218"
@@ -77,13 +77,12 @@ typography:
     fontWeight: 400
   details-value:
     fontFamily: JetBrains Mono Variable
-    fontSize: 14px
-    fontWeight: 700
+    fontSize: 12px
+    fontWeight: 600
   section-header:
     fontFamily: Instrument Sans Variable
     fontSize: 12px
-    fontWeight: 400
-    letterSpacing: 2px
+    fontWeight: 600
   label-caps:
     fontFamily: Instrument Sans Variable
     fontSize: 12px
@@ -96,7 +95,9 @@ typography:
     letterSpacing: 1px
 rounded:
   none: 0px
-  sm: 2px
+  sm: 8px
+  md: 12px
+  group: 16px
   full: 9999px
 spacing:
   xs: 2px
@@ -109,48 +110,58 @@ spacing:
   4xl: 32px
 components:
   section-header:
-    backgroundColor: "{colors.bg-header}"
-    textColor: "{colors.neon-cyan}"
+    backgroundColor: "{colors.surface-1}"
+    textColor: "{colors.text}"
     typography: "{typography.section-header}"
-    height: 28px
+    minHeight: 44px
   status-badge:
     textColor: "{colors.neon-green}"
     typography: "{typography.label-caps}"
-    padding: 2px 8px
+    rounded: "{rounded.full}"
+    padding: 4px 8px
   status-badge-tuned:
     textColor: "{colors.neon-green}"
     typography: "{typography.label-caps}"
-    padding: 2px 8px
+    rounded: "{rounded.full}"
+    padding: 4px 8px
   status-badge-active:
     textColor: "{colors.neon-red}"
     typography: "{typography.label-caps}"
-    padding: 2px 8px
+    rounded: "{rounded.full}"
+    padding: 4px 8px
   band-button:
-    textColor: "{colors.text-dim}"
-    typography: "{typography.data-mono}"
-    padding: 2px 6px
+    textColor: "{colors.text}"
+    typography: "{typography.section-header}"
+    rounded: "{rounded.sm}"
+    padding: 8px
   band-button-active:
     textColor: "{colors.neon-cyan}"
-    typography: "{typography.data-mono}"
-    padding: 2px 6px
+    typography: "{typography.section-header}"
+    rounded: "{rounded.sm}"
+    padding: 8px
   tune-button:
-    textColor: "{colors.neon-cyan}"
-    typography: "{typography.data-mono}"
-    padding: 3px 8px
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.accent-ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    padding: 8px 16px
   input-field:
-    backgroundColor: "{colors.bg-header}"
-    textColor: "{colors.neon-cyan}"
+    backgroundColor: "{colors.surface-2}"
+    textColor: "{colors.text}"
     typography: "{typography.data-mono}"
-    padding: 3px 8px
+    rounded: "{rounded.sm}"
+    padding: 8px
   stat-tile:
     textColor: "{colors.text-dim}"
     typography: "{typography.micro-label}"
     rounded: "{rounded.sm}"
-    padding: 2px 6px
+    backgroundColor: "{colors.surface-2}"
+    padding: 12px
   op-badge:
     textColor: "{colors.neon-cyan}"
     typography: "{typography.micro-label}"
     size: 28px
+    rounded: "{rounded.sm}"
   details-row:
     textColor: "{colors.text-primary}"
     typography: "{typography.details-value}"
@@ -166,21 +177,17 @@ components:
 
 ## Overview
 
-Mimir's dashboard is an operator console, not a web app. Every
-surface is a dark instrument panel: near-black backgrounds layered
-in three depths, hairline blue-grey borders, and neon accents that
-read like phosphor on a CRT. A global scanline overlay sweeps the
-main route, reinforcing the feeling of watching live hardware
-telemetry rather than browsing a page. Nothing is decorative for
-its own sake; colour is always load-bearing, encoding signal state,
-device health, or legal status at a glance.
+Mimir's glass cockpit groups passive receive telemetry into framed working
+areas. Layered dark surfaces and blue-grey hairlines separate instruments;
+cyan identifies controls, green indicates healthy states, amber signals
+caution and red indicates alerts. Sans titles and labels establish hierarchy,
+while monospace numeric readouts keep measurements easy to compare.
 
-The mood is disciplined density. Monospace type everywhere, sharp
-corners, tight 2px-8px gutters, and fixed-height chrome (28px
-section headers, 36px top bar, 56px band nav) give the interface
-the rhythm of a terminal. Motion is restrained to a single blink
-keyframe reserved for states that genuinely demand attention, and
-glow is confined to thin box-shadows on active borders.
+The dashboard scrolls vertically through its live instruments, signal record,
+decoded messages and system information. Rounded cards, pill navigation and
+spacing from the theme tokens give each area a clear boundary. The shared
+header links Dashboard, Radar, Vector space and Replay and carries a Receive
+only badge. Motion stays limited to existing attention and reasoning fades.
 
 ## Colors
 
@@ -231,10 +238,9 @@ Legacy aliases preserve existing component styles:
 - `text-primary` maps to `text`; `text-bright` and `neon-white` are **#FFFFFF**.
 - `panel` maps to `bg-panel`, and `panel-header` maps to `bg-header`.
 
-Shape and spacing tokens are available for part 2: `radius` is 12px,
+Shape and spacing tokens drive the dashboard layout: `radius` is 12px,
 `radius-sm` is 8px, and `space-1`, `space-2`, `space-3`, `space-4`
 and `space-6` are 4px, 8px, 12px, 16px and 24px respectively.
-They do not apply new layout or corner rules in part 1.
 
 ## Typography
 
@@ -247,97 +253,103 @@ The legacy `--font-display` alias resolves to `--font-sans`, and
 
 The type tokens are `--fs-label` at **12px**, `--fs-body` at **14px**,
 and `--fs-title` at **22px**. The body uses the sans family and body
-size token. Existing component size overrides remain until part 2;
-the front-matter typography entries describe the new token scale.
-The `.num` utility supplies the mono family with tabular numerals
-and slashed zero for numeric readouts, ready for part 2.
+size token. Dashboard labels and titles use the sans family and stay at
+or above the label-size token. The `.num` utility supplies the mono family
+with tabular numerals and slashed zero for numeric readouts. Canvas and
+legacy decoder interiors retain their current typography.
 
 The MIMIR logo continues to use **Press Start 2P**, 14px bold with
-3px letter-spacing, through the remaining Google Fonts link until
-part 2. Share Tech Mono is no longer requested remotely; its page
+3px letter-spacing, set by the shared header's wordmark class and inline
+font family. Share Tech Mono is no longer requested remotely; its page
 stylesheet fallbacks are superseded by the defined data-font alias.
 
 ## Layout
 
-The layout, shapes and components sections still describe the old layout until part 2 of the glass cockpit redesign.
+The dashboard uses `.gc-page`, a 100vh shell with `overflow-y: auto`.
+The page scrolls independently of the body's existing overflow rule. The
+shared navigation sits above a padded vertical content stack with 24px gaps.
 
-Every route is a fixed 100vw x 100vh shell with `overflow: hidden`;
-nothing scrolls at the page level, only panel interiors. The main
-route (`/`) is a vertical flex column: a 36px top header (brand,
-subtitle, RADAR link, clock), then a content row split between a
-flexible left stack and a fixed 380px right column. The left stack
-holds a 42vh block containing the 56px band nav bar, the main
-waterfall, and the spectrometer strip, followed by the AI REASONING
-panel (min-height 220px) and a three-column decoded-signals row
-(SIGNAL INTERCEPT, RAW DECODE, FRAME INSPECTOR) separated by 1px
-borders. The right column stacks SIGNAL DETAILS, SYSTEM STATUS,
-and SIGNAL HISTORY full-height.
+The band bar is the first card. Below it, the main grid places **Live signal**
+beside a 380px **Signal record** group. Live signal holds separate waterfall,
+spectrometer and AI reasoning cards. Signal record stacks signal details
+and capture result. Every flex or grid ancestor of the waterfall has an
+explicit height or `min-height: 0`; the waterfall slot is a non-shrinking,
+360px-high flex container with hidden overflow. The spectrometer card does
+not shrink its existing fixed-height instrument.
 
-The /vectordb and /radar routes use a simpler two-row grid: an
-auto-height page header (12px 20px padding, bottom border) over a
-1fr content area that hosts the 3D scatter or the PPI scope. Both
-suppress the global scanline overlay while mounted. Section chrome
-is consistent everywhere: 28px headers on bg-header with a bottom
-border, 10px horizontal padding, and 2px-8px internal gutters.
+**Decoded messages** spans the page beneath the main grid. Its three equal
+cards hold Signal intercept, Raw decode and Frame inspector, retaining
+their independent scrolling and tuned-band gates. **System** follows with
+system status tiles beside the signal history log in a two-to-three ratio.
+History keeps its scrolling, pinning and newest-first order.
+
+Below 1100px the record column narrows to 340px. Below 800px the main,
+decoded and system grids become single columns; band controls and shared
+navigation wrap. The fixed waterfall height remains measurable at each size.
+
+Radar, Replay and Vector space use the shared glass cockpit navigation.
+Their page-specific layouts remain for part 4. Canvas colours and drawing
+remain for part 3.
 
 ## Shapes
 
-The design is deliberately angular. The default corner radius is
-zero everywhere: panels, buttons, inputs, badges, and message cards
-are all sharp rectangles, reinforcing the instrument-panel
-character. Only two exceptions exist in the entire codebase.
-
-System stat tiles (SDR STATUS, ACTIVE FREQ, SCAN COUNT, and peers
-in the SYSTEM STATUS grid) use a 2px border-radius, the smallest
-possible softening. Vector legend swatches on /vectordb are full
-circles via `border-radius: 50%`, a functional choice for a scatter
-plot legend rather than a stylistic one. Nothing else rounds.
+Cards use the 12px radius token; inputs, buttons, stat tiles and band chips
+use the 8px small radius. Framed groups use 16px corners, derived from the
+radius and smallest spacing token. Navigation pills and semantic badges
+use larger rounded corners. Hairline borders and the existing surface
+layers separate cards from their frames without decorative glow.
 
 ## Components
 
-**Section header.** A 28px strip on bg-header with a 1px bottom
-border and 10px horizontal padding. Its label is 11px Share Tech
-Mono, letter-spacing 2px, colour-keyed by domain: neon-cyan for
-system sections, neon-amber for decoders, neon-magenta for AI,
-neon-green for history. Optional right-aligned dim metadata text
-shares the strip.
+**Navigation.** A wrapping bar with the Press Start 2P MIMIR wordmark,
+Receive only badge, title-case page pills and numeric clock. The current
+page pill uses surface-3 and bright text. Every shared selector uses the
+`gc-` prefix to coexist with the other pages' styles.
 
-**Status badge.** An inline-flex pill-less rectangle: 1px solid
-border in the state colour, 2px 8px padding, 10px letter-spaced
-text, and a leading diamond glyph. Active alert states add a tinted
-background, a soft glow via box-shadow, and the 1.2s blink
-animation; the TUNED variant is neon-green and static; IDLE is
-dim and borderless-subtle.
+**Group and card headers.** Sans group titles identify the four working
+areas. Card headers use sans titles at the label size, 12px by 16px padding,
+a minimum 44px height and optional dim metadata aligned to the right.
 
-**Band button.** The band nav unit: 12px monospace label over an
-11px MHz sub-label, 2px 6px padding, 1px border. Active state is a
-neon-cyan border and text over a faint cyan fill; unsupported bands
-fall to dim text at 0.35 opacity with the default border. Buttons
-within a group sit 4px apart; groups are separated by a 1px
-vertical divider.
+**Status badge.** A rounded, bordered label using semantic ok, warn, alert
+or accent colours. State-dependent colours and borders remain inline where
+component behaviour assertions inspect them. Existing operator status text
+and the PINNED interaction retain their meanings.
 
-**Tune button and input field.** The custom-frequency pair in the
-band nav. The input is bg-header with a translucent cyan border,
-neon-cyan 12px monospace text, and 3px 8px padding. The TUNE button
-is a neon-cyan outline on a faint cyan fill, same padding and type,
-with a play-glyph suffix.
+**Band chip.** A sans band label above a monospace frequency, with 8px
+padding and a small radius. Active chips use the accent border and a tinted
+surface. Unsupported chips stay dim at 0.6 opacity with `aria-disabled`,
+a native reason tooltip and no click handler. They do not use the HTML
+`disabled` attribute, which would suppress that tooltip.
 
-**Stat tile.** The SYSTEM STATUS unit: 1px border, faint cyan
-background tint, 2px border-radius, 2px 6px padding. A 9px
-uppercase dim label sits over an 11px colour-keyed value (green for
-status, cyan for frequency, amber for counters, magenta for LLM
-stats). Tiles are spaced 4px apart in their grid rows.
+**Controls.** Tune is a filled accent button with accent-ink text. The
+frequency input uses surface-2 and monospace text. Capture now switches to
+Capturing… while pending. Record retains inline state colours and borders,
+a pulsing recording dot and a numeric elapsed duration with warning colour.
 
-**OP badge.** A 28px square with a 1px border in the current
-operator-state colour, centring a 9px "OP" label. It anchors the
-operator status row in SIGNAL DETAILS and exposes a 320px tooltip
-(bg-header, bordered, line-height 1.4) on hover or focus.
+**Stat tile.** A surface-2 card with 12px padding, an 8px radius, a dim sans
+label and a 22px numeric value. System status preserves its connection
+colours and original counter and inference formatting.
 
-**Details row.** The SIGNAL DETAILS pattern: a baseline-aligned
-flex row with a 10px uppercase dim label on the left and a 13px
-bold colour-keyed value on the right, separated from the next row
-by a 1px dark divider and 5px vertical padding. The CONFIDENCE row
-appends a 3px progress bar under the text.
+**Details row.** A baseline-aligned key/value pair with a dim sans label,
+a right-aligned numeric value and a hairline divider. Confidence retains its
+measurement provenance colour and progress width. The operator row keeps
+its focusable marker, state label and reasoning tooltip.
+
+**Capture result.** A separate card in Signal record. The idle placeholder
+is NO CAPTURE YET; saved results announce the verdict, measurements and
+path politely, while failures retain their alert role.
+
+**AI reasoning.** Sans explanatory text accompanies numeric frequencies,
+confidence and timestamps. Pinning and the existing opacity fade keep the
+same state behaviour and wrapper nesting. The empty state remains
+`AWAITING SIGNAL...`.
+
+**History.** Sans signal names and numeric timestamps, bracketed frequencies
+and confidence values share each row. The pinned row retains its amber
+marker and click behaviour; burst tags remain data-driven.
+
+The following Vector space components retain their existing page styling
+until part 4.
 
 **Vector message.** The /vectordb overlay card: max-width 520px,
 24px 32px padding, bg-panel with a 1px border and a 3px neon-cyan
@@ -352,28 +364,17 @@ glow shadow.
 
 ## Do's and Don'ts
 
-**Do** keep every text element in Share Tech Mono. The only
-proportional-feeling exception in the codebase is the Press Start 2P
-MIMIR logo, and it is deliberately confined to the header brand mark.
+**Do** use Instrument Sans for dashboard titles, labels and prose, and the
+`.num` utility for numeric readouts. Reserve Press Start 2P for the MIMIR logo.
 
-**Do** colour-key data values by meaning, not by preference. Green
-means healthy or legal, amber means caution or counters, magenta
-means AI subsystem, red means alert. The SIGNAL DETAILS panel and
-SYSTEM STATUS tiles both follow this mapping.
+**Do** use existing semantic colour and spacing tokens. Preserve state
+colours, measurement formatting and operator text when changing presentation.
 
-**Don't** introduce border-radius above 2px. The design is
-deliberately angular; the only rounded elements are the 2px stat
-tiles and the circular legend swatches.
+**Do** keep the dashboard scrollable and the waterfall slot at a definite
+height. Keep the spectrometer's fixed-height wrapper from shrinking.
 
-**Don't** add a third typeface or any proportional font. Both
-`--font-display` and `--font-data` resolve to the same monospace
-stack, and that uniformity is the voice of the interface.
+**Don't** add new theme tokens, global page overflow overrides or selectors
+that interfere with Radar, Replay or Vector space.
 
-**Don't** reach for drop shadows or elevation to separate layers.
-Depth comes from the three background tones and hairline borders;
-the only shadows in the codebase are small neon glows on active
-states and tooltips.
-
-**Don't** let the page scroll. All three routes are fixed 100vw x
-100vh shells with overflow hidden; scrolling belongs inside panels,
-never at the viewport.
+**Don't** change canvas drawing, SocketIO contracts or radio behaviour as
+part of layout work. Decoder interiors retain their existing data controls.

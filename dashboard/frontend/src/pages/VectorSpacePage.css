@@ -1,10 +1,5 @@
 /* Vector space page: shared navigation, title and 3D projection rows. */
 
-/* Suppress the global scanline overlay while this page is mounted. */
-body.vector-space-page::before {
-  display: none;
-}
-
 .vector-page {
   width: 100vw;
   height: 100vh;

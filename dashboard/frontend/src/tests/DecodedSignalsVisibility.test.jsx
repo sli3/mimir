@@ -41,10 +41,10 @@ describe('Decoded signals visibility', () => {
     useSocket.mockReturnValue(makeMock(1090000000))
     render(<App />)
     // ADS-B sub-panel header is present (one or more matches OK — App + component both render)
-    expect(screen.getAllByText('ADS-B AIRCRAFT').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('ADS-B aircraft').length).toBeGreaterThanOrEqual(1)
     // ACARS and AIS sub-panel headers must be absent entirely
-    expect(screen.queryAllByText('ACARS MESSAGES').length).toBe(0)
-    expect(screen.queryAllByText('AIS VESSELS').length).toBe(0)
+    expect(screen.queryAllByText('ACARS messages').length).toBe(0)
+    expect(screen.queryAllByText('AIS vessels').length).toBe(0)
     // UI-OVERHAUL (Change 6): all three decoded-signal columns are active
     // when tuned to ADS-B, so no column shows the fallback.
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(0)
@@ -54,11 +54,11 @@ describe('Decoded signals visibility', () => {
     useSocket.mockReturnValue(makeMock(129125000))
     render(<App />)
     // ACARS sub-panel header is present (one or more matches OK — App + component both render)
-    expect(screen.getAllByText('ACARS MESSAGES').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('ACARS messages').length).toBeGreaterThanOrEqual(1)
     // ADS-B and AIS sub-panel headers must be absent entirely
-    expect(screen.queryAllByText('ADS-B AIRCRAFT').length).toBe(0)
-    expect(screen.queryAllByText('AIS VESSELS').length).toBe(0)
-    // UI-OVERHAUL (Change 6): SIGNAL INTERCEPT has a decoder, but the
+    expect(screen.queryAllByText('ADS-B aircraft').length).toBe(0)
+    expect(screen.queryAllByText('AIS vessels').length).toBe(0)
+    // UI-OVERHAUL (Change 6): Signal intercept has a decoder, but the
     // ADS-B-only RAW DECODE and FRAME INSPECTOR columns show the fallback.
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(2)
   })
@@ -66,9 +66,9 @@ describe('Decoded signals visibility', () => {
   it('shows only ACARS sub-panel when focusedFreq is 130025000', () => {
     useSocket.mockReturnValue(makeMock(130025000))
     render(<App />)
-    expect(screen.getAllByText('ACARS MESSAGES').length).toBeGreaterThanOrEqual(1)
-    expect(screen.queryAllByText('ADS-B AIRCRAFT').length).toBe(0)
-    expect(screen.queryAllByText('AIS VESSELS').length).toBe(0)
+    expect(screen.getAllByText('ACARS messages').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryAllByText('ADS-B aircraft').length).toBe(0)
+    expect(screen.queryAllByText('AIS vessels').length).toBe(0)
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(2)
   })
 
@@ -76,10 +76,10 @@ describe('Decoded signals visibility', () => {
     useSocket.mockReturnValue(makeMock(162000000))
     render(<App />)
     // AIS sub-panel header is present (one or more matches OK — App + component both render)
-    expect(screen.getAllByText('AIS VESSELS').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('AIS vessels').length).toBeGreaterThanOrEqual(1)
     // ADS-B and ACARS sub-panel headers must be absent entirely
-    expect(screen.queryAllByText('ADS-B AIRCRAFT').length).toBe(0)
-    expect(screen.queryAllByText('ACARS MESSAGES').length).toBe(0)
+    expect(screen.queryAllByText('ADS-B aircraft').length).toBe(0)
+    expect(screen.queryAllByText('ACARS messages').length).toBe(0)
     // UI-OVERHAUL (Change 6): ADS-B-only columns 2 and 3 show the fallback.
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(2)
   })
@@ -87,9 +87,9 @@ describe('Decoded signals visibility', () => {
   it('shows placeholder when focusedFreq is 98000000 (FM — no decoder)', () => {
     useSocket.mockReturnValue(makeMock(98000000))
     render(<App />)
-    expect(screen.queryAllByText('ADS-B AIRCRAFT').length).toBe(0)
-    expect(screen.queryAllByText('ACARS MESSAGES').length).toBe(0)
-    expect(screen.queryAllByText('AIS VESSELS').length).toBe(0)
+    expect(screen.queryAllByText('ADS-B aircraft').length).toBe(0)
+    expect(screen.queryAllByText('ACARS messages').length).toBe(0)
+    expect(screen.queryAllByText('AIS vessels').length).toBe(0)
     // All three decoded-signal columns show the fallback.
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(3)
   })
@@ -97,9 +97,9 @@ describe('Decoded signals visibility', () => {
   it('shows placeholder when focusedFreq is null', () => {
     useSocket.mockReturnValue(makeMock(null))
     render(<App />)
-    expect(screen.queryAllByText('ADS-B AIRCRAFT').length).toBe(0)
-    expect(screen.queryAllByText('ACARS MESSAGES').length).toBe(0)
-    expect(screen.queryAllByText('AIS VESSELS').length).toBe(0)
+    expect(screen.queryAllByText('ADS-B aircraft').length).toBe(0)
+    expect(screen.queryAllByText('ACARS messages').length).toBe(0)
+    expect(screen.queryAllByText('AIS vessels').length).toBe(0)
     expect(screen.queryAllByText('NO DECODER FOR THIS BAND').length).toBe(3)
   })
 })

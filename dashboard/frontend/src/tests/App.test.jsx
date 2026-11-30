@@ -53,9 +53,17 @@ describe('App', () => {
     expect(screen.getByText('MIMIR')).toBeInTheDocument()
   })
 
-  it('renders PASSIVE RF INTELLIGENCE subtitle', () => {
+  it('renders the Receive only badge', () => {
     render(<App />)
-    expect(screen.getByText(/PASSIVE RF INTELLIGENCE/)).toBeInTheDocument()
+    expect(screen.getByText('Receive only')).toBeInTheDocument()
+  })
+
+  it('renders the four dashboard group titles', () => {
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Live signal' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Signal record' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Decoded messages' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'System', exact: true })).toBeInTheDocument()
   })
 
   it('renders waterfall with singleBand mode (2 canvases for one strip)', () => {
@@ -65,44 +73,44 @@ describe('App', () => {
     expect(canvases.length).toBe(2)
   })
 
-  it('renders SIGNAL DETAILS panel', () => {
+  it('renders Signal details panel', () => {
     render(<App />)
-    expect(screen.getByText('SIGNAL DETAILS')).toBeInTheDocument()
+    expect(screen.getByText('Signal details')).toBeInTheDocument()
   })
 
-  it('renders SYSTEM STATUS section', () => {
+  it('renders System status section', () => {
     render(<App />)
-    expect(screen.getByText('SYSTEM STATUS')).toBeInTheDocument()
+    expect(screen.getByText('System status')).toBeInTheDocument()
   })
 
-  it('renders SIGNAL HISTORY section', () => {
+  it('renders Signal history section', () => {
     render(<App />)
-    expect(screen.getByText('SIGNAL HISTORY')).toBeInTheDocument()
+    expect(screen.getByText('Signal history')).toBeInTheDocument()
   })
 
-  it('renders AI REASONING section', () => {
+  it('renders AI reasoning section', () => {
     render(<App />)
-    expect(screen.getByText('AI REASONING')).toBeInTheDocument()
+    expect(screen.getByText('AI reasoning')).toBeInTheDocument()
   })
 
-  it('renders SIGNAL INTERCEPT section', () => {
+  it('renders Signal intercept section', () => {
     render(<App />)
-    expect(screen.getByText('SIGNAL INTERCEPT')).toBeInTheDocument()
+    expect(screen.getByText('Signal intercept')).toBeInTheDocument()
   })
 
-  it('does not render ADS-B AIRCRAFT sub-panel when focusedFreq is null', () => {
+  it('does not render ADS-B aircraft sub-panel when focusedFreq is null', () => {
     render(<App />)
-    expect(screen.queryByText('ADS-B AIRCRAFT')).toBeNull()
+    expect(screen.queryByText('ADS-B aircraft')).toBeNull()
   })
 
-  it('does not render ACARS MESSAGES sub-panel when focusedFreq is null', () => {
+  it('does not render ACARS messages sub-panel when focusedFreq is null', () => {
     render(<App />)
-    expect(screen.queryByText('ACARS MESSAGES')).toBeNull()
+    expect(screen.queryByText('ACARS messages')).toBeNull()
   })
 
-  it('does not render AIS VESSELS sub-panel when focusedFreq is null', () => {
+  it('does not render AIS vessels sub-panel when focusedFreq is null', () => {
     render(<App />)
-    expect(screen.queryByText('AIS VESSELS')).toBeNull()
+    expect(screen.queryByText('AIS vessels')).toBeNull()
   })
 
   it('renders OPERATOR indicator', () => {
@@ -118,7 +126,7 @@ describe('App', () => {
     // line followed by the frequency line — so match on the label prefix
     // rather than the full textContent.
     expect(labels.some((l) => l.startsWith('FM'))).toBe(true)
-    expect(labels.some((l) => l.startsWith('AVIATION'))).toBe(true)
+    expect(labels.some((l) => l.startsWith('Aviation'))).toBe(true)
     expect(labels.some((l) => l.startsWith('ACARS'))).toBe(true)
     expect(labels.some((l) => l.startsWith('APRS'))).toBe(true)
     expect(labels.some((l) => l.startsWith('ISM'))).toBe(true)
@@ -150,11 +158,11 @@ describe('App', () => {
     expect(mockFocusFrequency).toHaveBeenCalledWith(162000000)
   })
 
-  it('custom frequency TUNE button calls focusFrequency with parseFloat*1e6', () => {
+  it('custom frequency Tune button calls focusFrequency with parseFloat*1e6', () => {
     render(<App />)
     const input = document.querySelector('input[type="text"]')
     fireEvent.change(input, { target: { value: '162.025' } })
-    const tuneButton = screen.getByText('TUNE ▶')
+    const tuneButton = screen.getByText('Tune')
     fireEvent.click(tuneButton)
     expect(mockFocusFrequency).toHaveBeenCalledWith(162025000)
   })
@@ -198,15 +206,15 @@ describe('App', () => {
     expect(screen.getByText('0 ENTRIES')).toBeInTheDocument()
   })
 
-  it('renders BACKLOG and IN QUEUE labels', () => {
+  it('renders Backlog and In queue labels', () => {
     render(<App />)
-    expect(screen.getByText('BACKLOG')).toBeInTheDocument()
-    expect(screen.getByText('IN QUEUE')).toBeInTheDocument()
+    expect(screen.getByText('Backlog')).toBeInTheDocument()
+    expect(screen.getByText('In queue')).toBeInTheDocument()
   })
 
-  it('renders CLASSIFIED label', () => {
+  it('renders Classified label', () => {
     render(<App />)
-    expect(screen.getByText('CLASSIFIED')).toBeInTheDocument()
+    expect(screen.getByText('Classified')).toBeInTheDocument()
   })
 
   function makeAiReasoning(overrides) {
@@ -241,7 +249,7 @@ describe('App', () => {
   }
 
   describe('App confidence provenance gate (Phase 32)', () => {
-    it('dims CONFIDENCE value when source=fingerprint and no measurement', () => {
+    it('dims Confidence value when source=fingerprint and no measurement', () => {
       useSocket.mockReturnValueOnce({
         ...defaultUseSocket(),
         focusedFreq: 98000000,
@@ -253,13 +261,13 @@ describe('App', () => {
         }),
       })
       const { container } = render(<App />)
-      const confidenceValue = findRowValue(container, 'CONFIDENCE')
+      const confidenceValue = findRowValue(container, 'Confidence')
       expect(confidenceValue).toBeTruthy()
       expect(confidenceValue.textContent).toBe('95%')
       expect(confidenceValue.style.color).toBe('var(--text-dim)')
     })
 
-    it('keeps CONFIDENCE value bright when source=decode even without measurement', () => {
+    it('keeps Confidence value bright when source=decode even without measurement', () => {
       useSocket.mockReturnValueOnce({
         ...defaultUseSocket(),
         focusedFreq: 1090000000,
@@ -273,11 +281,11 @@ describe('App', () => {
         }),
       })
       const { container } = render(<App />)
-      const confidenceValue = findRowValue(container, 'CONFIDENCE')
+      const confidenceValue = findRowValue(container, 'Confidence')
       expect(confidenceValue.style.color).toBe('var(--neon-green)')
     })
 
-    it('keeps CONFIDENCE value bright when source=fingerprint and measurement present', () => {
+    it('keeps Confidence value bright when source=fingerprint and measurement present', () => {
       useSocket.mockReturnValueOnce({
         ...defaultUseSocket(),
         focusedFreq: 98000000,
@@ -288,7 +296,7 @@ describe('App', () => {
         }),
       })
       const { container } = render(<App />)
-      const confidenceValue = findRowValue(container, 'CONFIDENCE')
+      const confidenceValue = findRowValue(container, 'Confidence')
       expect(confidenceValue.style.color).toBe('var(--neon-green)')
     })
   })

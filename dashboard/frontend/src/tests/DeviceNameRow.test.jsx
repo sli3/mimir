@@ -36,7 +36,7 @@ const defaultUseSocket = () => ({
   aisRawLog: [],
 })
 
-describe('DEVICE row in signal-detail panel (Phase 40b)', () => {
+describe('Device row in signal-detail panel (Phase 40b)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockFocusFrequency.mockClear()
@@ -60,10 +60,10 @@ describe('DEVICE row in signal-detail panel (Phase 40b)', () => {
     })
     render(<App />)
     await new Promise((resolve) => setTimeout(resolve, 100))
-    // The DEVICE label should be present...
-    expect(screen.getAllByText('DEVICE').length).toBeGreaterThanOrEqual(1)
+    // The Device label should be present...
+    expect(screen.getAllByText('Device').length).toBeGreaterThanOrEqual(1)
     // ...and its value should be the '---' fallback, not 'undefined' or 'hackrf'.
-    const deviceRow = screen.getAllByText('DEVICE').find(
+    const deviceRow = screen.getAllByText('Device').find(
       (el) => el.tagName === 'SPAN' || el.tagName === 'DIV'
     )
     expect(deviceRow).toBeDefined()
@@ -88,8 +88,8 @@ describe('DEVICE row in signal-detail panel (Phase 40b)', () => {
     })
     render(<App />)
     await new Promise((resolve) => setTimeout(resolve, 100))
-    // The DEVICE label and the friendly name should both render.
-    expect(screen.getAllByText('DEVICE').length).toBeGreaterThanOrEqual(1)
+    // The Device label and the friendly name should both render.
+    expect(screen.getAllByText('Device').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('HackRF One')).toBeInTheDocument()
   })
 })

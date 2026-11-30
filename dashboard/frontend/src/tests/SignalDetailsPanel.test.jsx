@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import SignalDetailsPanel from '../components/SignalDetailsPanel.jsx'
 
-describe('SignalDetailsPanel AU LEGAL colour', () => {
+describe('SignalDetailsPanel AU legal colour', () => {
   it.each([
     ['legal_rx', 'var(--neon-green)'],
     ['LEGAL RX', 'var(--neon-green)'],
@@ -27,8 +27,8 @@ describe('SignalDetailsPanel AU LEGAL colour', () => {
       />
     )
 
-    // Read the value beside the AU LEGAL label to check this row's colour.
-    const value = screen.getByText('AU LEGAL').nextElementSibling
+    // Read the value beside the AU legal label to check this row's colour.
+    const value = screen.getByText('AU legal').nextElementSibling
     expect(value).toHaveTextContent(status)
     expect(value.style.color).toBe(colour)
   })

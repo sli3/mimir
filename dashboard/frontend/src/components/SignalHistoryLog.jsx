@@ -32,7 +32,7 @@ function freqLabel(freqHz) {
   return findCanonicalValue(freqHz, FREQ_LABEL_MAP) || `${(freqHz / 1e6).toFixed(3)} MHz`
 }
 
-/** Scrolling log of all scan results. Each row shows timestamp, frequency,
+/** Render a scrolling glass cockpit history with numeric timestamps and frequencies,
  *  signal type, and confidence percentage. Supports pin-to-AIReasoningPanel
  *  via onPinReasoning + pinnedTimestamp props.
  *
@@ -53,15 +53,9 @@ function freqLabel(freqHz) {
  *  while still re-rendering when pin state changes or new scan results arrive. */
 const SignalHistoryLog = React.memo(function SignalHistoryLog({ scanResults, onPinReasoning, pinnedTimestamp }) {
   return (
-    <div style={{
-      overflowY: 'auto',
-      height: '100%',
-      padding: '4px 8px',
-      fontFamily: 'var(--font-data)',
-      fontSize: 12,
-    }}>
+    <div className="gc-history-log">
       {(!scanResults || scanResults.length === 0) ? (
-        <div style={{ color: 'var(--text-dim)', padding: 8 }}>
+        <div className="gc-notice">
           No signals recorded
         </div>
       ) : (
@@ -83,28 +77,22 @@ const SignalHistoryLog = React.memo(function SignalHistoryLog({ scanResults, onP
               key={`${entry.timestamp}-${entry.center_freq_hz}-${idx}`}
               onClick={onPinReasoning ? () => onPinReasoning(entry) : undefined}
               data-pinned={isPinned ? true : undefined}
-              style={{
-                lineHeight: 1.6,
-                borderLeft: isPinned ? '2px solid var(--neon-amber)' : '2px solid transparent',
-                background: isPinned ? 'rgba(255, 170, 0, 0.07)' : 'transparent',
-                cursor: onPinReasoning ? 'pointer' : 'default',
-                paddingLeft: 4,
-              }}
+              className="gc-history-row" style={{ borderLeft: isPinned ? '2px solid var(--neon-amber)' : '2px solid transparent', background: isPinned ? 'color-mix(in srgb, var(--warn) 7%, transparent)' : 'transparent', cursor: onPinReasoning ? 'pointer' : 'default' }}
             >
-              <span style={{ color: 'var(--text-dim)' }}>
+              <span className="gc-dim num">
                 [{formatTime(entry.timestamp)}]
               </span>{' '}
-              <span style={{ color: colour }}>
+              <span className="num" style={{ color: colour }}>
                 [{freqLabel(entry.center_freq_hz)}]
               </span>{' '}
-              <span style={{ color: signalTypeColour }}>
+              <span className="gc-history-type" style={{ color: signalTypeColour }}>
                 {entry.signal_type || entry.label}
               </span>{' '}
-              <span style={{ color: colour }}>
+              <span className="gc-history-confidence num" style={{ color: colour }}>
                 ({entry.confidence_score != null ? Math.round(entry.confidence_score * 100) : '?'}%)
               </span>
               {isPeakBurst && (
-                <span style={{ color: 'var(--neon-amber)' }}>
+                <span className="gc-warn">
                   {' [PEAK]'}
                 </span>
               )}

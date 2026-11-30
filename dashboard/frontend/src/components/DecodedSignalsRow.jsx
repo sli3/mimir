@@ -6,23 +6,17 @@ import FrameInspectorPanel from './FrameInspectorPanel.jsx'
 import PanelHeader from './PanelHeader.jsx'
 import { isAcarsTuned, isAisTuned, isAdsbTuned } from '../utils/tuning.js'
 
-/** Render the notice for a band without an available decoder. */
+/** Render the sans fallback notice inside a decoder card. */
 function NoDecoderNotice() {
   return (
-    <div style={{
-      padding: '16px 10px',
-      fontSize: '11px',
-      color: 'var(--text-dim)',
-      fontFamily: 'var(--font-data)',
-      letterSpacing: '1px',
-    }}>
+    <div className="gc-notice">
       NO DECODER FOR THIS BAND
     </div>
   )
 }
 
 /**
- * Render tuned decoder panels with shared column headers and fallback notices.
+ * Render three glass cockpit decoder cards with tuned panels and fallback notices.
  * Props: focusedFreq, anyDecoderTuned, adsbAircraft, adsbAircraftHistory,
  * acarsMessages, acarsRawLog, aisVessels, aisRawLog, adsbRawLog, rawView, setRawView,
  * pinnedFrame, setPinnedFrame, frameData.
@@ -44,73 +38,24 @@ export default function DecodedSignalsRow({
   frameData,
 }) {
   return (
-    <div style={{
-      flex: 1,
-      minHeight: 0,
-      display: 'flex',
-      flexDirection: 'row',
-      overflow: 'hidden',
-      borderTop: '1px solid var(--border)',
-    }}>
-      {/* Column 1 — SIGNAL INTERCEPT */}
-      <div style={{
-        flex: 1,
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        borderRight: '1px solid var(--border)',
-      }}>
-        <PanelHeader title="SIGNAL INTERCEPT" colour={'var(--neon-amber)'} />
-        <div style={{
-          flex: 1,
-          overflowY: 'auto',
-          overflowX: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-        }}>
+    <div className="gc-decoded-grid">
+      {/* Signal intercept card mounts only the tuned decoder. */}
+      <div className="gc-card gc-decoded-card">
+        <PanelHeader title="Signal intercept" colour={'var(--neon-amber)'} />
+        <div className="gc-decoder-scroll">
           {isAdsbTuned(focusedFreq) && (
-            <div style={{
-              borderBottom: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              flex: 1,
-              minHeight: 0,
-            }}>
-              {/* SUB-PANEL 1 — ADS-B AIRCRAFT */}
-              <div style={{
-                display: 'flex',
-                flexDirection: 'row',
-                padding: '6px 10px',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}>
-                <span style={{
-                  fontSize: '11px',
-                  color: 'var(--neon-amber)',
-                  letterSpacing: '1px',
-                  fontFamily: 'var(--font-data)',
-                }}>
-                  ADS-B AIRCRAFT
+            <div className="gc-decoder-section gc-decoder-section-grow">
+              {/* SUB-PANEL 1 — ADS-B aircraft */}
+              <div className="gc-decoder-header">
+                <span className="gc-card-title">
+                  ADS-B aircraft
                 </span>
-                <div style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  border: '1px solid var(--neon-green)',
-                  background: 'rgba(0, 255, 136, 0.08)',
-                  boxShadow: '0 0 6px rgba(0, 255, 136, 0.25)',
-                  padding: '2px 8px',
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 10,
-                  color: 'var(--neon-green)',
-                  letterSpacing: 1,
-                }}>
+                <div className="gc-badge gc-badge-ok">
                   ◆ <span>TUNED</span>
                 </div>
               </div>
-              <div style={{ padding: '0 10px 8px', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-                <div style={{ flex: 1, overflow: 'hidden' }}>
+              <div className="gc-decoder-body gc-decoder-section-grow">
+                <div className="gc-decoder-fill">
                   <AdsbAircraftPanel
                     adsbAircraft={adsbAircraft}
                     adsbAircraftHistory={adsbAircraftHistory}
@@ -122,49 +67,21 @@ export default function DecodedSignalsRow({
           )}
 
           {isAcarsTuned(focusedFreq) && (
-            <div style={{
-              borderBottom: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              flexShrink: 0,
-            }}>
-              {/* SUB-PANEL 2 — ACARS MESSAGES
+            <div className="gc-decoder-section">
+              {/* SUB-PANEL 2 — ACARS messages
                   FIX (Phase 18b-hotfix): removed acarsMessages.length > 0 inner gate.
                   AcarsMessagePanel always mounts when tuned — component handles its own
                   empty state ("Listening..." / "Awaiting decodes...") internally. */}
-              <div style={{
-                display: 'flex',
-                flexDirection: 'row',
-                padding: '6px 10px',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}>
-                <span style={{
-                  fontSize: '11px',
-                  color: 'var(--neon-amber)',
-                  letterSpacing: '1px',
-                  fontFamily: 'var(--font-data)',
-                }}>
-                  ACARS MESSAGES
+              <div className="gc-decoder-header">
+                <span className="gc-card-title">
+                  ACARS messages
                 </span>
-                <div style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  border: '1px solid var(--neon-green)',
-                  background: 'rgba(0, 255, 136, 0.08)',
-                  boxShadow: '0 0 6px rgba(0, 255, 136, 0.25)',
-                  padding: '2px 8px',
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 10,
-                  color: 'var(--neon-green)',
-                  letterSpacing: 1,
-                }}>
+                <div className="gc-badge gc-badge-ok">
                   ◆ <span>TUNED</span>
                 </div>
               </div>
-              <div style={{ padding: '0 10px 8px' }}>
-                <div style={{ height: '150px', overflow: 'auto' }}>
+              <div className="gc-decoder-body">
+                <div className="gc-message-scroll">
                   <AcarsMessagePanel
                     acarsMessages={acarsMessages}
                     focusedFreq={focusedFreq}
@@ -176,50 +93,23 @@ export default function DecodedSignalsRow({
           )}
 
           {isAisTuned(focusedFreq) && (
-            <div style={{
-              display: 'flex',
-              flexDirection: 'column',
-              flexShrink: 0,
-            }}>
-              {/* SUB-PANEL 3 — AIS VESSELS
+            <div className="gc-decoder-section">
+              {/* SUB-PANEL 3 — AIS vessels
                   162.000 MHz = dual-channel centre (matches backend BAND_PROFILES).
                   100 kHz tolerance covers both CH1 (161.975 MHz) and CH2 (162.025 MHz).
                   FIX (Phase 18b-hotfix): removed aisVessels.length > 0 inner gate.
                   AisVesselPanel always mounts when tuned — component handles its own
                   empty state ("Listening..." / "Awaiting decodes...") internally. */}
-              <div style={{
-                display: 'flex',
-                flexDirection: 'row',
-                padding: '6px 10px',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}>
-                <span style={{
-                  fontSize: '11px',
-                  color: 'var(--neon-amber)',
-                  letterSpacing: '1px',
-                  fontFamily: 'var(--font-data)',
-                }}>
-                  AIS VESSELS
+              <div className="gc-decoder-header">
+                <span className="gc-card-title">
+                  AIS vessels
                 </span>
-                <div style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  border: '1px solid var(--neon-green)',
-                  background: 'rgba(0, 255, 136, 0.08)',
-                  boxShadow: '0 0 6px rgba(0, 255, 136, 0.25)',
-                  padding: '2px 8px',
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 10,
-                  color: 'var(--neon-green)',
-                  letterSpacing: 1,
-                }}>
+                <div className="gc-badge gc-badge-ok">
                   ◆ <span>TUNED</span>
                 </div>
               </div>
-              <div style={{ padding: '0 10px 8px' }}>
-                <div style={{ height: '150px', overflow: 'auto' }}>
+              <div className="gc-decoder-body">
+                <div className="gc-message-scroll">
                   <AisVesselPanel
                     aisMessages={aisVessels}
                     focusedFreq={focusedFreq}
@@ -236,15 +126,8 @@ export default function DecodedSignalsRow({
         </div>
       </div>
 
-      {/* Column 2 — RAW DECODE (gated on ADS-B tuning) */}
-      <div style={{
-        flex: 1,
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        borderRight: '1px solid var(--border)',
-      }}>
+      {/* Raw decode card is gated on ADS-B tuning. */}
+      <div className="gc-card gc-decoded-card">
         {isAdsbTuned(focusedFreq) ? (
           <RawDecodePanel
             adsbRawLog={adsbRawLog}
@@ -255,20 +138,14 @@ export default function DecodedSignalsRow({
           />
         ) : (
           <>
-            <PanelHeader title="RAW DECODE" colour={'var(--neon-cyan)'} />
+            <PanelHeader title="Raw decode" colour={'var(--neon-cyan)'} />
             <NoDecoderNotice />
           </>
         )}
       </div>
 
-      {/* Column 3 — FRAME INSPECTOR (gated on ADS-B tuning) */}
-      <div style={{
-        flex: 1,
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}>
+      {/* Frame inspector card is gated on ADS-B tuning. */}
+      <div className="gc-card gc-decoded-card">
         {isAdsbTuned(focusedFreq) ? (
           <FrameInspectorPanel
             pinnedFrame={pinnedFrame}
@@ -277,7 +154,7 @@ export default function DecodedSignalsRow({
           />
         ) : (
           <>
-            <PanelHeader title="FRAME INSPECTOR" colour={'var(--neon-cyan)'} />
+            <PanelHeader title="Frame inspector" colour={'var(--neon-cyan)'} />
             <NoDecoderNotice />
           </>
         )}

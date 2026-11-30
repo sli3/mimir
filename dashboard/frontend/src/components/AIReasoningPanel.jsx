@@ -12,11 +12,11 @@ function confidenceColour(confidence) {
   return 'var(--neon-magenta)'
 }
 
-/** Displays the current (or pinned) AI reasoning: frequency, signal type,
- *  confidence, AU legal status, timestamp, and the LLM's reasoning text.
+/** Display current or pinned AI reasoning with sans labels and numeric readouts.
+ *  Show frequency, signal type, confidence, AU legal status, timestamp and reasoning.
  *  When `isPinned` is true and a valid signal_type is present, renders a
- *  boxed ◆ PINNED badge (amber border + glow) beside the timestamp at the
- *  top of the panel. A "CLASSIFICATION LOG" heading sits above the reasoning body.
+ *  rounded ◆ PINNED badge with an amber border beside the timestamp at the
+ *  top of the panel. A "Classification log" heading sits above the reasoning body.
  *
  *  Shows "AWAITING SIGNAL..." when no reasoning data is available (placeholder).
  *
@@ -30,7 +30,7 @@ function confidenceColour(confidence) {
  *    reasoning, timestamp, source, plus fingerprint fields such as snr_db,
  *    bandwidth_hz, spectral_flatness, chroma_distance, and per-band thresholds)
  *  @param {boolean} [props.isPinned=false] — if true and signal_type is set,
- *    renders a boxed ◆ PINNED badge with timestamp in amber.
+ *    renders a rounded ◆ PINNED badge with timestamp in amber.
  *    pages/DashboardPage.jsx renders the panel without a key, so a pin toggle
  *    updates the same instance. */
 export default function AIReasoningPanel({ aiReasoning, isPinned = false, onUnpin }) {
@@ -78,103 +78,52 @@ export default function AIReasoningPanel({ aiReasoning, isPinned = false, onUnpi
   const dimConfidence = !isConfirmedDecode && !hasRealMeasurement
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-      fontFamily: 'var(--font-data)',
-      padding: 10,
-      overflow: 'hidden',
-    }}>
+    <div className="gc-ai-body">
       {placeholder ? (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          fontFamily: 'var(--font-display)',
-          fontSize: 11,
-          color: 'var(--text-dim)',
-          textAlign: 'center',
-        }}>
+        <div className="gc-ai-placeholder">
           AWAITING SIGNAL...
         </div>
       ) : (
-        <div style={{
-          opacity,
-          transition: 'opacity 300ms ease-in-out',
-          display: 'flex',
-          flexDirection: 'column',
-          height: '100%',
-        }}>
+        <div className="gc-ai-entry" style={{ opacity }}>
           {/* Line 1 — Status / timestamp row */}
           {isPinned && displayData.signal_type ? (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 4,
-            }}>
+            <div className="gc-ai-status-row">
               <div
                 onClick={onUnpin}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  border: '1px solid var(--neon-amber)',
-                  background: 'rgba(255, 170, 0, 0.14)',
-                  boxShadow: '0 0 6px rgba(255, 170, 0, 0.35)',
-                  padding: '2px 8px',
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 10,
-                  color: 'var(--neon-amber)',
-                  letterSpacing: 1,
-                  cursor: 'pointer',
-                }}>
+                className="gc-badge gc-badge-warn gc-pin-badge">
                 ◆ PINNED — CLICK TO UNPIN
               </div>
-              <span style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 10,
-                color: 'var(--neon-amber)',
-              }}>
+              <span className="gc-ai-pinned-time num">
                 {formatTimestamp(displayData.timestamp)}
               </span>
             </div>
           ) : (
-            <div style={{ marginBottom: 4 }}>
-              <span style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 13,
-                color: 'var(--text-bright)',
-              }}>
+            <div className="gc-ai-status-row">
+              <span className="gc-ai-time num">
                 {formatTimestamp(displayData.timestamp)}
               </span>
             </div>
           )}
 
           {/* Line 2 — Identity row */}
-          <div style={{
-            fontFamily: 'var(--font-data)',
-            fontSize: 13,
-            marginTop: 4,
-          }}>
-            <span style={{ color: 'var(--neon-cyan)' }}>
+          <div className="gc-ai-identity">
+            <span className="gc-accent">
               {displayData.signal_type === 'llm_offline'
                 ? 'LLM OFFLINE'
                 : displayData.signal_type === 'unavailable'
                   ? 'TIMEOUT'
                   : (displayData.signal_type || '').toUpperCase()}
             </span>
-            <span style={{ color: 'var(--text-dim)' }}>: </span>
-            <span style={{ color: 'var(--neon-cyan)' }}>
+            <span className="gc-dim">: </span>
+            <span className="gc-accent num">
               {displayData.freq_hz
                 ? `${(displayData.freq_hz / 1e6).toFixed(3)} MHz`
                 : '—'}
             </span>
             {displayData.au_legal_status && (
               <>
-                <span style={{ color: 'var(--text-dim)' }}> | </span>
-                <span style={{ color: 'var(--neon-green)' }}>
+                <span className="gc-dim"> | </span>
+                <span className="gc-badge gc-badge-ok">
                   {displayData.au_legal_status}
                 </span>
               </>
@@ -183,15 +132,9 @@ export default function AIReasoningPanel({ aiReasoning, isPinned = false, onUnpi
 
           {/* Line 3 — Confidence row (conditional) */}
           {displayData.confidence && (
-            <div style={{
-              fontFamily: 'var(--font-data)',
-              fontSize: 13,
-              marginTop: 4,
-            }}>
-              <span style={{ color: 'var(--neon-cyan)' }}>CONFIDENCE: </span>
-              <span style={{
-                color: dimConfidence ? 'var(--text-dim)' : confidenceColour(displayData.confidence),
-              }}>
+            <div className="gc-ai-confidence">
+              <span className="gc-label">Confidence: </span>
+              <span className="num" style={{ color: dimConfidence ? 'var(--text-dim)' : confidenceColour(displayData.confidence) }}>
                 {displayData.confidence.toUpperCase()}{' '}
                 {displayData.confidence_score != null
                   ? displayData.confidence_score.toFixed(2)
@@ -200,28 +143,13 @@ export default function AIReasoningPanel({ aiReasoning, isPinned = false, onUnpi
             </div>
           )}
 
-          {/* CLASSIFICATION LOG heading */}
-          <div style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 13,
-            color: 'var(--neon-cyan)',
-            marginTop: 12,
-          }}>
-            CLASSIFICATION LOG:
+          {/* Sans heading separates the reasoning from its measurements. */}
+          <div className="gc-ai-log-title">
+            Classification log:
           </div>
 
           {/* Reasoning body */}
-          <div style={{
-            fontFamily: 'var(--font-data)',
-            fontSize: 13,
-            color: (displayData.signal_type === 'unavailable' || displayData.signal_type === 'llm_offline')
-              ? 'var(--neon-amber)'
-              : 'var(--text-dim)',
-            lineHeight: 1.5,
-            flex: 1,
-            overflowY: 'auto',
-            marginTop: 4,
-          }}>
+          <div className="gc-ai-reasoning" style={{ color: (displayData.signal_type === 'unavailable' || displayData.signal_type === 'llm_offline') ? 'var(--neon-amber)' : 'var(--text-dim)' }}>
             {displayData.signal_type === 'unavailable'
               ? 'LLM TIMEOUT — ChromaDB match only'
               : (displayData.reasoning || '')}

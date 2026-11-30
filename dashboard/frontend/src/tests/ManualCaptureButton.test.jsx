@@ -76,11 +76,11 @@ function TestHarness() {
 }
 
 describe('ManualCaptureContainer', () => {
-  it('renders an idle button with the CAPTURE NOW label', () => {
+  it('renders an idle button with the Capture now label', () => {
     render(<TestHarness />)
     const button = screen.getByTestId('manual-capture-button')
     expect(button).toBeInTheDocument()
-    expect(button).toHaveTextContent('CAPTURE NOW')
+    expect(button).toHaveTextContent('Capture now')
     expect(button).not.toBeDisabled()
     expect(screen.queryByTestId('manual-capture-result')).not.toBeInTheDocument()
   })
@@ -91,7 +91,7 @@ describe('ManualCaptureContainer', () => {
     const button = screen.getByTestId('manual-capture-button')
     fireEvent.click(button)
     expect(button).toBeDisabled()
-    expect(button).toHaveTextContent('CAPTURING…')
+    expect(button).toHaveTextContent('Capturing…')
   })
 
   it('renders the wide-bandwidth verdict for occupied_bins >= 20', async () => {
@@ -159,7 +159,7 @@ describe('ManualCaptureContainer', () => {
     })
     expect(screen.queryByTestId('manual-capture-result')).not.toBeInTheDocument()
     expect(screen.getByTestId('manual-capture-button')).not.toBeDisabled()
-    expect(screen.getByTestId('manual-capture-button')).toHaveTextContent('CAPTURE NOW')
+    expect(screen.getByTestId('manual-capture-button')).toHaveTextContent('Capture now')
   })
 
   it('renders the no-response message on status timeout', async () => {

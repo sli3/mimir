@@ -1,10 +1,5 @@
 /* Radar page: shared navigation, title, scope and prediction rows. */
 
-/* Suppress the global scanline overlay while this page is mounted. */
-body.radar-page::before {
-  display: none;
-}
-
 .radar-shell {
   width: 100vw;
   height: 100vh;

@@ -16,8 +16,9 @@ import BandNavBar from '../components/BandNavBar.jsx'
 import DecodedSignalsRow from '../components/DecodedSignalsRow.jsx'
 import SignalDetailsPanel from '../components/SignalDetailsPanel.jsx'
 import SystemStatusPanel from '../components/SystemStatusPanel.jsx'
+import PanelHeader from '../components/PanelHeader.jsx'
 
-/** Render shared navigation and the dashboard's display state and controls. */
+/** Render the scrolling glass cockpit with live, record, decoded and system groups. */
 export default function DashboardPage() {
   const socket = useSocket()
   const {
@@ -101,132 +102,89 @@ export default function DashboardPage() {
     || isAisTuned(focusedFreq)
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100vh',
-      width: '100vw',
-      background: 'var(--bg-root)',
-      gap: '2px',
-      overflow: 'hidden',
-    }}>
-      {/* Row 1: shared page navigation and clock. */}
+    <div className="gc-page">
       <HeaderBar current="dashboard" />
+      <main className="gc-dashboard">
+        {/* Band controls remain independent of the live canvas height. */}
+        <BandNavBar
+          focusedFreq={focusedFreq}
+          focusFrequency={focusFrequency}
+          unsupportedBands={unsupportedBands}
+          adsbAircraftList={adsbAircraftList}
+          adsbAircraftHistory={adsbAircraftHistory}
+          customInput={customInput}
+          setCustomInput={setCustomInput}
+          handleKeyDown={handleKeyDown}
+          handleTune={handleTune}
+          handleCaptureClick={handleCaptureClick}
+          capturePending={capturePending}
+          recording={recording}
+          handleRecordClick={handleRecordClick}
+          recordElapsedSec={recordElapsedSec}
+          recordWarning={recordWarning}
+          recordResult={recordResult}
+        />
 
-      {/* Main content row — left stack + consolidated right column
-          (UI-OVERHAUL Change 4: the old Row 2 / Row 3 split is gone) */}
-      <div style={{
-        display: 'flex',
-        flexDirection: 'row',
-        flex: 1,
-        minHeight: 0,
-        overflow: 'hidden',
-      }}>
-        {/* Left column */}
-        <div style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}>
-          {/* Top block — band nav + waterfall + spectrometer
-              (UI-OVERHAUL Change 1: was 52vh, now 42vh) */}
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            height: '42vh',
-            flexShrink: 0,
-            overflow: 'hidden',
-          }}>
-            {/* Section A — Band nav bar
-                (UI-OVERHAUL Change 3: two-line buttons forced a height
-                bump from 48px to 56px) */}
-            <BandNavBar
-              focusedFreq={focusedFreq}
-              focusFrequency={focusFrequency}
-              unsupportedBands={unsupportedBands}
-              adsbAircraftList={adsbAircraftList}
-              adsbAircraftHistory={adsbAircraftHistory}
-              customInput={customInput}
-              setCustomInput={setCustomInput}
-              handleKeyDown={handleKeyDown}
-              handleTune={handleTune}
-              handleCaptureClick={handleCaptureClick}
-              capturePending={capturePending}
-              recording={recording}
-              handleRecordClick={handleRecordClick}
-              recordElapsedSec={recordElapsedSec}
-              recordWarning={recordWarning}
-              recordResult={recordResult}
-            />
-
-            {/* Section B — Main waterfall */}
-            <div data-testid="waterfall" style={{ flex: 1, overflow: 'hidden', display: 'flex' }}>
-              <WaterfallPanel
+        <div className="gc-primary-grid">
+          <section className="gc-group" aria-labelledby="gc-live-title">
+            <h2 className="gc-group-title" id="gc-live-title">Live signal</h2>
+            <div className="gc-card">
+              <PanelHeader title="Waterfall" />
+              {/* A definite height keeps the canvas ResizeObserver measurable. */}
+              <div data-testid="waterfall" className="gc-waterfall">
+                <WaterfallPanel
+                  focusedFreq={focusedFreq}
+                  focusFrequency={focusFrequency}
+                  singleBand={true}
+                  markers={markers}
+                  onStripScroll={tickAndPrune}
+                />
+              </div>
+            </div>
+            <div className="gc-card gc-spectrometer">
+              <PanelHeader title="Spectrometer" />
+              <SpectrometerBar
+                spectrumUpdates={spectrumUpdates}
                 focusedFreq={focusedFreq}
                 focusFrequency={focusFrequency}
-                singleBand={true}
-                markers={markers}
-                onStripScroll={tickAndPrune}
               />
             </div>
+            <div className="gc-card gc-reasoning-card">
+              <div className="gc-card-header">
+                <span className="gc-card-title">AI reasoning</span>
+                <span className="gc-meta">Holds 8s · Updates on new signal</span>
+              </div>
+              <div className="gc-card-body gc-scroll">
+                <AIReasoningPanel
+                  aiReasoning={pinnedReasoning || aiReasoning}
+                  isPinned={!!pinnedReasoning}
+                  onUnpin={() => setPinnedReasoning(null)}
+                />
+              </div>
+            </div>
+          </section>
 
-            {/* Section C — SpectrometerBar */}
-            <SpectrometerBar
-              spectrumUpdates={spectrumUpdates}
-              focusedFreq={focusedFreq}
-              focusFrequency={focusFrequency}
+          <section className="gc-group" aria-labelledby="gc-record-title">
+            <h2 className="gc-group-title" id="gc-record-title">Signal record</h2>
+            <SignalDetailsPanel
+              displayed={displayed}
+              systemStats={systemStats}
+              scanResults={scanResults}
+              operatorState={operatorState}
+              operatorConfig={operatorConfig}
+              aiReasoning={aiReasoning}
+              operatorTooltipVisible={operatorTooltipVisible}
+              setOperatorTooltipVisible={setOperatorTooltipVisible}
+              operatorFocused={operatorFocused}
+              setOperatorFocused={setOperatorFocused}
             />
-          </div>
+            {/* Capture state and announcements remain owned by the controls hook. */}
+            <CaptureResultPanel state={captureState} />
+          </section>
+        </div>
 
-          {/* AI Reasoning — UI-OVERHAUL Change 5: moved from the old
-              bottom-right slot into the vacated bottom-left area */}
-          <div style={{
-            minHeight: '220px',
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            borderTop: '1px solid var(--border)',
-          }}>
-            <div style={{
-              height: '28px',
-              flexShrink: 0,
-              background: 'var(--bg-header)',
-              borderBottom: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              padding: '0 10px',
-              justifyContent: 'space-between',
-            }}>
-              <span style={{
-                fontSize: '11px',
-                color: 'var(--neon-magenta)',
-                letterSpacing: '2px',
-                fontFamily: 'var(--font-data)',
-              }}>
-                AI REASONING
-              </span>
-              <span style={{
-                fontSize: '11px',
-                color: 'var(--text-dim)',
-                letterSpacing: '1px',
-                fontFamily: 'var(--font-data)',
-              }}>
-                HOLDS 8s · UPDATES ON NEW SIGNAL
-              </span>
-            </div>
-            <div style={{ flex: 1, overflowY: 'auto' }}>
-              <AIReasoningPanel
-                aiReasoning={pinnedReasoning || aiReasoning}
-                isPinned={!!pinnedReasoning}
-                onUnpin={() => setPinnedReasoning(null)}
-              />
-            </div>
-          </div>
-
-          {/* Decoded Signals — UI-OVERHAUL Change 6: three independently
-              scrolling equal-width columns */}
+        <section className="gc-group" aria-labelledby="gc-decoded-title">
+          <h2 className="gc-group-title" id="gc-decoded-title">Decoded messages</h2>
           <DecodedSignalsRow
             focusedFreq={focusedFreq}
             anyDecoderTuned={anyDecoderTuned}
@@ -243,95 +201,28 @@ export default function DashboardPage() {
             setPinnedFrame={setPinnedFrame}
             frameData={frameData}
           />
-        </div>
+        </section>
 
-        {/* Right column — consolidated full-height panel stack
-            (UI-OVERHAUL Change 4): Signal Details + System Status +
-            Signal History. Pure JSX move; all internals unchanged. */}
-        <div style={{
-          width: '380px',
-          flexShrink: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--bg-panel)',
-          borderLeft: '1px solid var(--border)',
-          overflow: 'hidden',
-        }}>
-          {/* Section 1 — Signal Details */}
-          <SignalDetailsPanel
-            displayed={displayed}
-            systemStats={systemStats}
-            scanResults={scanResults}
-            operatorState={operatorState}
-            operatorConfig={operatorConfig}
-            aiReasoning={aiReasoning}
-            operatorTooltipVisible={operatorTooltipVisible}
-            setOperatorTooltipVisible={setOperatorTooltipVisible}
-            operatorFocused={operatorFocused}
-            setOperatorFocused={setOperatorFocused}
-          />
-
-          {/* Section 1b — Capture Result (Phase 67). Header mirrors the
-              SIGNAL DETAILS header above (height 28px, var(--bg-header)
-              bg, border-bottom 1px solid var(--border), var(--neon-cyan)
-              title). Body hosts the manual-capture state machine's render
-              — idle → "NO CAPTURE YET", pending → "CAPTURING…", ok →
-              verdict + numbers + file path with role="status", failure →
-              message with role="alert". */}
-          <CaptureResultPanel state={captureState} />
-
-          {/* Section 2 — System Status */}
-          <SystemStatusPanel systemStats={systemStats} />
-
-          {/* Section 3 — Signal History */}
-          <div style={{
-            flex: 1,
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-          }}>
-            <div style={{
-              height: '28px',
-              flexShrink: 0,
-              background: 'var(--bg-header)',
-              borderBottom: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              padding: '0 10px',
-              justifyContent: 'space-between',
-            }}>
-              <span style={{
-                fontSize: '11px',
-                color: 'var(--neon-green)',
-                letterSpacing: '2px',
-                fontFamily: 'var(--font-data)',
-              }}>
-                SIGNAL HISTORY
-              </span>
-              <span style={{
-                fontSize: '11px',
-                color: 'var(--text-dim)',
-                fontFamily: 'var(--font-data)',
-              }}>
-                {scanResults.length} ENTRIES
-              </span>
-            </div>
-            <div style={{
-              flex: 1,
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-            }}>
-              <SignalHistoryLog
-                scanResults={scanResults}
-                onPinReasoning={handlePinReasoning}
-                pinnedTimestamp={pinnedTimestamp}
-              />
+        <section className="gc-group" aria-labelledby="gc-system-title">
+          <h2 className="gc-group-title" id="gc-system-title">System</h2>
+          <div className="gc-system-grid">
+            <SystemStatusPanel systemStats={systemStats} />
+            <div className="gc-card gc-history-card">
+              <div className="gc-card-header">
+                <span className="gc-card-title">Signal history</span>
+                <span className="gc-meta num">{scanResults.length} ENTRIES</span>
+              </div>
+              <div className="gc-card-body gc-scroll">
+                <SignalHistoryLog
+                  scanResults={scanResults}
+                  onPinReasoning={handlePinReasoning}
+                  pinnedTimestamp={pinnedTimestamp}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   )
 }

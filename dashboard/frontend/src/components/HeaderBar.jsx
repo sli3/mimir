@@ -1,86 +1,35 @@
 import useClock from '../hooks/useClock.js'
 
 const PAGE_LINKS = [
-  { current: 'dashboard', label: 'DASHBOARD', href: '/' },
-  { current: 'radar', label: 'RADAR', href: '/radar' },
-  { current: 'vectordb', label: 'VECTOR SPACE', href: '/vectordb' },
-  { current: 'replay', label: 'REPLAY', href: '/replay' },
+  { current: 'dashboard', label: 'Dashboard', href: '/' },
+  { current: 'radar', label: 'Radar', href: '/radar' },
+  { current: 'vectordb', label: 'Vector space', href: '/vectordb' },
+  { current: 'replay', label: 'Replay', href: '/replay' },
 ]
 
-const LINK_STYLE = {
-  fontSize: '11px',
-  color: 'var(--neon-cyan)',
-  letterSpacing: '2px',
-  fontFamily: 'var(--font-data)',
-  textDecoration: 'none',
-  border: '1px solid var(--border)',
-  padding: '2px 8px',
-}
-
-const CURRENT_LINK_STYLE = {
-  ...LINK_STYLE,
-  border: '1px solid var(--neon-cyan)',
-  background: 'rgba(0, 255, 255, 0.08)',
-  color: 'var(--text-bright)',
-}
-
-/** Render shared page navigation, highlighting current, with a live clock. */
+/** Render the wordmark, receive-only badge, page pills and live clock. */
 export default function HeaderBar({ current }) {
   const clock = useClock()
 
   return (
-    <nav aria-label="Main navigation" style={{
-      display: 'flex',
-      flexDirection: 'row',
-      alignItems: 'center',
-      height: '36px',
-      flexShrink: 0,
-      background: 'var(--bg-header)',
-      borderBottom: '1px solid rgba(0,255,255,0.2)',
-      padding: '0 12px',
-      gap: '16px',
-    }}>
-      <span style={{
-        fontFamily: "'Press Start 2P', monospace",
-        fontSize: '14px',
-        color: 'var(--neon-cyan)',
-        letterSpacing: '3px',
-        fontWeight: 'bold',
-      }}>
+    <nav aria-label="Main navigation" className="gc-nav">
+      <span className="gc-wordmark" style={{ fontFamily: "'Press Start 2P', monospace" }}>
         MIMIR
       </span>
-      <span style={{
-        fontSize: '11px',
-        color: 'var(--text-dim)',
-        letterSpacing: '2px',
-      }}>
-        PASSIVE RF INTELLIGENCE // ADELAIDE SA
-      </span>
-      <div style={{
-        marginLeft: 'auto',
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: '16px',
-      }}>
+      <span className="gc-badge gc-badge-ok">Receive only</span>
+      <div className="gc-nav-pills">
         {PAGE_LINKS.map((link) => (
           <a
             key={link.current}
             href={link.href}
             aria-current={current === link.current ? 'page' : undefined}
-            style={current === link.current ? CURRENT_LINK_STYLE : LINK_STYLE}
+            className={`gc-nav-pill${current === link.current ? ' gc-nav-pill-active' : ''}`}
           >
             {link.label}
           </a>
         ))}
-        <span style={{
-          fontSize: '11px',
-          color: 'var(--text-dim)',
-          fontFamily: 'var(--font-data)',
-        }}>
-          {clock}
-        </span>
       </div>
+      <span className="gc-clock num">{clock}</span>
     </nav>
   )
 }

@@ -47,6 +47,6 @@ describe('ADS-B tuned state', () => {
   it('hides ADS-B sub-panel when focusedFreq is null', () => {
     useSocket.mockReturnValue(makeMock(null))
     render(<App />)
-    expect(screen.queryByText('ADS-B AIRCRAFT')).toBeNull()
+    expect(screen.queryByText('ADS-B aircraft')).toBeNull()
   })
 })

@@ -22,7 +22,7 @@ describe('RadarPage', () => {
   it('renders radar navigation and an empty state with zero contacts and no aircraft', () => {
     useSocket.mockReturnValue(makeMock())
     render(<RadarPage />)
-    expect(screen.getByRole('link', { name: 'RADAR' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Radar' })).toHaveAttribute('aria-current', 'page')
     // Phase 50: RadarPage owns the title and count; RadarScopePanel
     // no longer renders its own duplicate header (dedup fix, was
     // TD-49-6). Exactly one match expected for each, not "at least one".
