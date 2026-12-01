@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
-import { psdToRgb, normalisePsd } from '../utils/colourmap.js'
+import { useEffect, useMemo } from 'react'
+import { psdToRgb, normalisePsd, getWaterfallStops } from '../utils/colourmap.js'
 
+// Waterfall rows and scrolling use device pixels, with theme stops resolved per mount.
 const NUM_PSD_BINS = 2048
 
 // Adaptive colour-scale anchoring.
@@ -113,35 +114,22 @@ export function computeScaleWindow(psdDb, profile) {
 }
 
 /**
- * Waterfall hook — scrolls PSD data as a GPU-accelerated canvas waterfall.
+ * Scroll device-pixel PSD rows using GPU canvas copies and theme colours.
  *
  * Receives an array of PSD power values (``psdDb``) and draws them as a
  * single new row at the top of the canvas, shifting all existing rows down
- * by one pixel via ``ctx.drawImage()``. Each PSD bin is averaged into the
- * available canvas pixel width, normalised, and colour-mapped.
+ * by one device pixel via ``ctx.drawImage()``. Bins are group-averaged when
+ * the backing width is at most 2048 pixels; wider canvases use the nearest
+ * bin for each device pixel. Colours use theme stops resolved once per mount.
  *
- * Adaptive colour scale
- * ----------------------
- * The colour scale is derived per row from the actual min and max of
- * ``psdDb`` (plus a few dB of headroom, see DEVICE_SCALE_PROFILES), rather than a
- * fixed -80..0 dBFS window. Different devices (and the same device at
- * different gains) sit at very different absolute dBFS levels — e.g. the
- * uncalibrated ADALM-PLUTO delivers a much lower-amplitude signal than the
- * calibrated HackRF — so a fixed window rendered Pluto's whole spectrum as
- * near-black. Measuring the window from the data itself makes the waterfall
- * self-scaling for any device or gain, with no hard-coded ranges to revisit
- * (e.g. when Phase 39 calibrates Pluto). See utils/colourmap.js normalisePsd.
+ * The adaptive window uses the row's noise-floor percentile and peak,
+ * with per-device padding and a minimum span from DEVICE_SCALE_PROFILES.
+ * This keeps noise dark across devices and gains without a fixed dBFS range.
  *
- * The ``sampleRateHz`` parameter was removed in PHASE-TECH-DEBT-1 — the
- * hook relies solely on ``psdDb`` length for bin-to-pixel mapping.
+ * Bin mapping assumes the backend's fixed 2048-bin PSD rows.
  *
- * Phase 42 added the ``device`` parameter: the colour window is computed
- * per device via DEVICE_SCALE_PROFILES (see computeScaleWindow), so each
- * SDR gets a minimum-span floor matched to how grainy its dead-band noise
- * looks. Unknown non-null devices use the _default profile, which reproduces
- * the pre-Phase-42 behaviour exactly. Drawing waits while device is null or
- * undefined. If system_stats never arrives (for example, the backend is down),
- * the waterfall intentionally draws nothing.
+ * Unknown non-null devices use the _default profile. Drawing waits while
+ * device information is null or undefined so early rows use the right scale.
  *
  * @param {{ canvasRef: React.RefObject<HTMLCanvasElement>, psdDb: number[], device: string|null|undefined }} props
  *        ``canvasRef`` — stable ref to the canvas element to draw onto.
@@ -151,6 +139,7 @@ export function computeScaleWindow(psdDb, profile) {
  *        pending. Selects the DEVICE_SCALE_PROFILES entry once available.
  */
 export function useWaterfall({ canvasRef, psdDb, device }) {
+  const stops = useMemo(() => getWaterfallStops(), [])
   useEffect(() => {
     // Wait for device information so early rows use the correct colour scale.
     if (device == null) return
@@ -171,17 +160,19 @@ export function useWaterfall({ canvasRef, psdDb, device }) {
     const profile = selectDeviceProfile(device)
     const { scaleMin, scaleMax } = computeScaleWindow(psdDb, profile)
 
-    // GPU scroll: draw entire canvas shifted down by 1 pixel
+    // GPU scroll: shift the backing bitmap down by one device pixel.
     ctx.drawImage(canvas, 0, 1)
 
-    // Build new top row only (1px)
+    // Build one device-pixel row, repeating nearest bins on wide canvases.
     const rowData = ctx.createImageData(width, 1)
     const data = rowData.data
     const groupSize = NUM_PSD_BINS / width
 
     for (let x = 0; x < width; x++) {
       const startBin = Math.floor(x * groupSize)
-      const endBin = Math.min(Math.floor((x + 1) * groupSize), NUM_PSD_BINS)
+      const endBin = width > NUM_PSD_BINS
+        ? startBin + 1
+        : Math.min(Math.floor((x + 1) * groupSize), NUM_PSD_BINS)
       let sum = 0
       let count = 0
       for (let i = startBin; i < endBin; i++) {
@@ -190,7 +181,7 @@ export function useWaterfall({ canvasRef, psdDb, device }) {
       }
       const avg = count > 0 ? sum / count : psdDb[startBin] ?? -100
       const norm = normalisePsd(avg, scaleMin, scaleMax)
-      const [r, g, b] = psdToRgb(norm)
+      const [r, g, b] = psdToRgb(norm, stops)
       const idx = x * 4
       data[idx]     = r
       data[idx + 1] = g
@@ -200,5 +191,5 @@ export function useWaterfall({ canvasRef, psdDb, device }) {
 
     // Write only the new top row
     ctx.putImageData(rowData, 0, 0)
-  }, [psdDb, device, canvasRef])
+  }, [psdDb, device, canvasRef, stops])
 }

@@ -9,6 +9,7 @@ import AIReasoningPanel from '../components/AIReasoningPanel.jsx'
 import CaptureResultPanel from '../components/CaptureResultPanel.jsx'
 import { INITIAL_AI_REASONING } from '../constants/aiReasoning.js'
 import { isAcarsTuned, isAisTuned, isAdsbTuned } from '../utils/tuning.js'
+import { freqMatches } from '../utils/frequency.js'
 import { OPERATOR_STATE_CONFIG, getOperatorState } from '../utils/operatorState.js'
 import useFrozenDisplay from '../hooks/useFrozenDisplay.js'
 import HeaderBar from '../components/HeaderBar.jsx'
@@ -18,7 +19,7 @@ import SignalDetailsPanel from '../components/SignalDetailsPanel.jsx'
 import SystemStatusPanel from '../components/SystemStatusPanel.jsx'
 import PanelHeader from '../components/PanelHeader.jsx'
 
-/** Render the scrolling glass cockpit with live, record, decoded and system groups. */
+/** Render the glass cockpit, showing the spectrum threshold only for the focused band. */
 export default function DashboardPage() {
   const socket = useSocket()
   const {
@@ -147,6 +148,7 @@ export default function DashboardPage() {
                 spectrumUpdates={spectrumUpdates}
                 focusedFreq={focusedFreq}
                 focusFrequency={focusFrequency}
+                thresholdDb={freqMatches(aiReasoning?.freq_hz, focusedFreq) ? aiReasoning?.signal_threshold_db ?? null : null}
               />
             </div>
             <div className="gc-card gc-reasoning-card">

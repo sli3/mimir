@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 
 const mockFocusFrequency = vi.fn()
+const mockCanvasSize = vi.hoisted(() => ({ width: 300, height: 200, dpr: 1, pixelWidth: 300, pixelHeight: 200 }))
 
 vi.mock('../hooks/useSocket.js', () => ({
   useSocket: vi.fn(() => ({
@@ -12,7 +13,7 @@ vi.mock('../hooks/useSocket.js', () => ({
 }))
 
 vi.mock('../hooks/useCanvasSize.js', () => ({
-  useCanvasSize: () => ({ width: 300, height: 200 }),
+  useCanvasSize: () => mockCanvasSize,
 }))
 
 vi.mock('../hooks/useWaterfall.js', () => ({
@@ -25,9 +26,69 @@ import { useWaterfall } from '../hooks/useWaterfall.js'
 
 describe('WaterfallPanel', () => {
   beforeEach(() => {
+    Object.assign(mockCanvasSize, { width: 300, height: 200, dpr: 1, pixelWidth: 300, pixelHeight: 200 })
     mockFocusFrequency.mockClear()
     useSocket.mockClear()
     useWaterfall.mockClear()
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('ticks markers against device-pixel height at DPR 2', () => {
+    Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 400 })
+    useSocket.mockReturnValueOnce({
+      spectrumUpdates: [{ center_freq_hz: 98_000_000, psd_db: new Array(2048).fill(-50) }],
+      device: 'hackrf',
+    })
+    const onStripScroll = vi.fn()
+    render(<WaterfallPanel focusedFreq={98_000_000} focusFrequency={mockFocusFrequency} singleBand onStripScroll={onStripScroll} />)
+    expect(onStripScroll).toHaveBeenCalledWith(98_000_000, 400)
+  })
+
+  it('maps overview clicks and crosshair labels using CSS width at DPR 2', () => {
+    Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 400 })
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    const { container } = render(<WaterfallPanel focusedFreq={98_000_000} focusFrequency={mockFocusFrequency} />)
+    const [canvas, overlay] = container.querySelectorAll('canvas')
+    canvas.width = 600
+    canvas.height = 400
+    canvas.getBoundingClientRect = () => ({ left: 10, top: 0, width: 300, height: 200 })
+    fireEvent.click(canvas, { clientX: 235, clientY: 50 })
+    expect(mockFocusFrequency).toHaveBeenCalledWith(98_500_000)
+    expect(overlay.width).toBe(600)
+    expect(overlay.height).toBe(400)
+    expect(ctx.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0)
+    expect(ctx.moveTo).toHaveBeenCalledWith(225, 0)
+    expect(ctx.lineTo).toHaveBeenCalledWith(225, 200)
+    expect(ctx.fillText).toHaveBeenCalledWith('98.500 MHz', expect.any(Number), 24)
+  })
+
+  it('draws a single-band crosshair without tuning at DPR 2', () => {
+    Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 400 })
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    const { container } = render(<WaterfallPanel focusedFreq={98_000_000} focusFrequency={mockFocusFrequency} singleBand />)
+    const canvas = container.querySelector('canvas')
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 200 })
+    fireEvent.click(canvas, { clientX: 225, clientY: 50 })
+    expect(mockFocusFrequency).not.toHaveBeenCalled()
+    expect(ctx.fillText).toHaveBeenCalledWith('98.500 MHz', expect.any(Number), 24)
+  })
+
+  it('converts marker rows to CSS positions, keeps visible rows and prunes off-canvas drawing', () => {
+    Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 400 })
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    const markers = [100, 300, 400, -1].map((rowOffset) => ({
+      freqHz: 98_000_000, type: 'capture', rowOffset, createdAt: 0,
+    }))
+    render(<WaterfallPanel focusedFreq={98_000_000} focusFrequency={mockFocusFrequency} singleBand markers={markers} />)
+    expect(ctx.moveTo).toHaveBeenCalledWith(0, 50.5)
+    expect(ctx.moveTo).toHaveBeenCalledWith(0, 150.5)
+    expect(ctx.moveTo).toHaveBeenCalledTimes(2)
+    expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 300, 200)
+    expect(ctx.strokeStyle).toBe('rgba(73, 211, 232, 0.85)')
+    expect(ctx.font).toBe('11px monospace')
   })
 
   it('ticks markers for PSD and device changes, but not unrelated rerenders', () => {
@@ -238,11 +299,12 @@ describe('WaterfallPanel', () => {
       />
     )
     const canvases = document.querySelectorAll('canvas')
+    // jsdom has no layout; provide the CSS rectangle used by click mapping.
+    canvases[0].getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 200 })
     fireEvent.click(canvases[0], { clientX: 0, clientY: 50 })
-    // focusFrequency should be called with some computed frequency
-    expect(mockFocusFrequency).toHaveBeenCalled()
-    const calledWith = mockFocusFrequency.mock.calls[0][0]
-    expect(typeof calledWith).toBe('number')
+    // The left edge is 1 MHz below the 98 MHz centre of the 2 MHz span.
+    expect(mockFocusFrequency).toHaveBeenCalledTimes(1)
+    expect(mockFocusFrequency).toHaveBeenCalledWith(97_000_000)
   })
 
   it('finds a spectrumUpdate whose center_freq_hz is within tolerance of the focused band (Phase 76 demo-mode offset)', () => {

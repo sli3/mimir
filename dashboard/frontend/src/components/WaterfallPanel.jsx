@@ -3,16 +3,17 @@ import { useSocket } from '../hooks/useSocket.js'
 import { useCanvasSize } from '../hooks/useCanvasSize.js'
 import { useWaterfall } from '../hooks/useWaterfall.js'
 import { freqMatches } from '../utils/frequency.js'
+import { readThemeToken, withAlpha } from '../utils/themeColours.js'
 
 export const WATERFALL_LABEL_WIDTH = 0
 
 const SAMPLE_RATE_HZ = 2_000_000
 
-// Phase 69 — waterfall event markers.
-const MARKER_STROKE_COLOURS = {
-  capture: 'rgba(0, 217, 255, 0.85)',     // cyan, matches CaptureButton / crosshair
-  record_start: 'rgba(0, 255, 136, 0.85)', // green, matches APRS band colour
-  record_stop: 'rgba(255, 68, 68, 0.85)',  // red, matches AIS band colour
+// Resolve semantic marker colours when drawing so canvas receives actual colours.
+const MARKER_COLOUR_TOKENS = {
+  capture: ['--accent', '#49D3E8'],
+  record_start: ['--ok', '#3DDC97'],
+  record_stop: ['--alert', '#F2706B'],
 }
 const MARKER_LABEL_PREFIXES = {
   capture: 'CAPTURE',
@@ -29,14 +30,14 @@ function formatMarkerTime(createdAt) {
   return new Date(createdAt).toLocaleTimeString('en-AU', { hour12: false })
 }
 
-/** Draw a single waterfall event marker onto a 2D canvas context.
- *  No-ops for off-canvas markers (rowOffset < 0 or >= canvasHeight).
- *  Uses ctx.save()/restore() to leave the caller's canvas state untouched. */
-function drawMarker(ctx, marker, canvasWidth, canvasHeight) {
-  const y = marker.rowOffset
+/** Draw a device-row marker in CSS coordinates using resolved theme colours.
+ *  Skip rows outside the CSS height and preserve the caller's canvas state. */
+function drawMarker(ctx, marker, canvasWidth, canvasHeight, dpr) {
+  const y = marker.rowOffset / dpr
   if (y < 0 || y >= canvasHeight) return
+  const colour = withAlpha(readThemeToken(...MARKER_COLOUR_TOKENS[marker.type]), 0.85)
   ctx.save()
-  ctx.strokeStyle = MARKER_STROKE_COLOURS[marker.type]
+  ctx.strokeStyle = colour
   ctx.lineWidth = 1
   if (marker.type === 'capture') {
     ctx.setLineDash([])
@@ -50,13 +51,13 @@ function drawMarker(ctx, marker, canvasWidth, canvasHeight) {
   ctx.setLineDash([])
 
   const label = `${MARKER_LABEL_PREFIXES[marker.type]} ${formatMarkerTime(marker.createdAt)}`
-  ctx.font = '11px monospace'
+  ctx.font = `11px ${readThemeToken('--font-mono', 'monospace')}`
   const textWidth = ctx.measureText(label).width
   const textX = 4
   const textY = Math.min(y + 14, canvasHeight - 2)
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'
+  ctx.fillStyle = withAlpha(readThemeToken('--bg-deep', '#0A0F14'), 0.6)
   ctx.fillRect(textX - 2, textY - 11, textWidth + 4, 13)
-  ctx.fillStyle = MARKER_STROKE_COLOURS[marker.type]
+  ctx.fillStyle = colour
   ctx.fillText(label, textX, textY)
   ctx.restore()
 }
@@ -80,7 +81,7 @@ const STRIP_CONFIGS = [
   { freq_hz: 1090000000, label: '1090.0 MHz',   name: 'ADS-B',        colourVar: '--neon-magenta'},
 ]
 
-/** Render one strip with PSD/device-driven markers and a frequency-aware overlay. */
+/** Render device-pixel waterfall rows with CSS-coordinate markers and crosshair. */
 function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, singleBand, hideSidebar, device, markers, onStripScroll }) {
   const canvasRef = useRef(null)
   const crosshairRef = useRef(null)
@@ -99,18 +100,16 @@ function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, single
     [markers, config.freq_hz]
   )
 
-  // Phase 69: marker rowOffset increment must fire on the SAME trigger
-  // useWaterfall uses (PSD or device change = one scroll tick once device
-  // information is available). Skip pending devices so markers tick only
-  // with drawn rows. A separate setInterval would drift out of sync.
+  // Advance markers one device-pixel row on the same PSD/device trigger as
+  // useWaterfall; prune against backing height and wait for device information.
   useEffect(() => {
     if (!latestPsd || device == null) return
-    onStripScroll(config.freq_hz, canvasSize.height)
+    onStripScroll(config.freq_hz, canvasSize.pixelHeight)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Match useWaterfall scroll ticks on PSD or device changes only.
   }, [latestPsd, device])
 
   /**
-   * Handle a click on the waterfall canvas.
+   * Map a click using the CSS rectangle, independently of the backing DPR.
    *
    * The crosshair is drawn in every mode.  In multi-band overview mode
    * (singleBand=false) the click position is mapped to a frequency and
@@ -125,6 +124,7 @@ function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, single
     const canvas = canvasRef.current
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0) return
     const x = e.clientX - rect.left
     // Draw the crosshair cursor regardless of mode.
     setCrosshairX(x)
@@ -135,50 +135,55 @@ function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, single
     // freq and break the latestUpdate lookup against the strip's data.
     // In multi-band overview mode (singleBand=false), preserve original behaviour.
     if (!singleBand) {
-      const width = canvas.width
-      const relativeX = x / width
+      const relativeX = x / rect.width
       const freq = config.freq_hz + (relativeX - 0.5) * SAMPLE_RATE_HZ
       focusFrequency(Math.round(freq))
     }
   }, [config.freq_hz, focusFrequency, singleBand])
 
+  // Scale the overlay to device pixels, then draw markers and crosshair in CSS pixels.
   useEffect(() => {
     const canvas = crosshairRef.current
     if (!canvas) return
     if (canvasSize.width === 0 || canvasSize.height === 0) return
-    canvas.width = canvasSize.width
-    canvas.height = canvasSize.height
+    const { width, height, dpr, pixelWidth, pixelHeight } = canvasSize
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, width, height)
 
     // Phase 69: draw markers FIRST so the crosshair (drawn next)
     // renders on top. The drawMarker helper no-ops off-canvas rows.
     for (const marker of stripMarkers) {
-      drawMarker(ctx, marker, canvas.width, canvas.height)
+      drawMarker(ctx, marker, width, height, dpr)
     }
 
-    if (crosshairX !== null) {
-      ctx.strokeStyle = 'rgba(0,255,255,0.75)'
+    if (crosshairX !== null && crosshairX >= 0 && crosshairX <= width) {
+      const accent = readThemeToken('--accent', '#49D3E8')
+      ctx.strokeStyle = accent
       ctx.lineWidth = 1
       ctx.beginPath()
       ctx.moveTo(crosshairX, 0)
-      ctx.lineTo(crosshairX, canvas.height)
+      ctx.lineTo(crosshairX, height)
       ctx.stroke()
-      // Frequency label at crosshair
-      const relativeX = crosshairX / canvas.width
+      // The label uses the same CSS-width mapping as the click handler.
+      const rect = canvasRef.current.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const relativeX = crosshairX / rect.width
       const freq = config.freq_hz + (relativeX - 0.5) * SAMPLE_RATE_HZ
       const label = (freq / 1e6).toFixed(3) + ' MHz'
-      ctx.font = '11px monospace'
+      ctx.font = `11px ${readThemeToken('--font-mono', 'monospace')}`
       const labelWidth = ctx.measureText(label).width
       const labelX = Math.max(
         4,
-        crosshairX + labelWidth + 8 < canvas.width
+        crosshairX + labelWidth + 8 < width
           ? crosshairX + 4
           : crosshairX - labelWidth - 4
       )
-      ctx.fillStyle = 'rgba(0,255,255,0.9)'
+      ctx.fillStyle = accent
       ctx.fillText(label, labelX, 24)
     }
   }, [crosshairX, canvasSize, stripMarkers, config.freq_hz])

@@ -1,21 +1,34 @@
-const STOPS = [
-  { t: 0.00, r: 3,   g: 8,   b: 16  },   /* --wf-noise  #030810 */
-  { t: 0.10, r: 0,   g: 48,  b: 80  },   /* --wf-weak   #003050 */
-  { t: 0.20, r: 0,   g: 96,  b: 128 },   /* --wf-low    #006080 */
-  { t: 0.35, r: 0,   g: 160, b: 192 },   /* --wf-mid    #00A0C0 */
-  { t: 0.50, r: 0,   g: 224, b: 224 },   /* --wf-signal #00E0E0 */
-  { t: 0.65, r: 255, g: 204, b: 0   },   /* --wf-strong #FFCC00 */
-  { t: 0.80, r: 255, g: 68,  b: 0   },   /* --wf-peak   #FF4400 */
+import { readThemeToken, hexToRgb } from './themeColours.js'
+
+export const DEFAULT_WATERFALL_STOPS = [
+  { t: 0.00, r: 12,  g: 18,  b: 24  },   /* --wf-noise  #0C1218 */
+  { t: 0.10, r: 14,  g: 39,  b: 52  },   /* --wf-weak   #0E2734 */
+  { t: 0.20, r: 16,  g: 90,  b: 112 },   /* --wf-low    #105A70 */
+  { t: 0.35, r: 42,  g: 151, b: 173 },   /* --wf-mid    #2A97AD */
+  { t: 0.50, r: 73,  g: 211, b: 232 },   /* --wf-signal #49D3E8 */
+  { t: 0.65, r: 155, g: 233, b: 244 },   /* --wf-strong #9BE9F4 */
+  { t: 0.80, r: 214, g: 247, b: 252 },   /* --wf-peak   #D6F7FC */
   { t: 0.92, r: 255, g: 255, b: 255 },   /* --wf-hot    #FFFFFF */
   { t: 1.00, r: 255, g: 255, b: 255 },   /* --wf-hot    #FFFFFF */
 ]
 
-export function psdToRgb(normalisedValue) {
+const WATERFALL_TOKENS = ['noise', 'weak', 'low', 'mid', 'signal', 'strong', 'peak', 'hot', 'hot']
+
+/** Read waterfall theme colours, falling back independently for empty or invalid stops. */
+export function getWaterfallStops() {
+  return DEFAULT_WATERFALL_STOPS.map((stop, index) => {
+    const rgb = hexToRgb(readThemeToken(`--wf-${WATERFALL_TOKENS[index]}`, ''))
+    return rgb ? { t: stop.t, r: rgb[0], g: rgb[1], b: rgb[2] } : { ...stop }
+  })
+}
+
+/** Interpolate a normalised PSD value through the supplied stops or the default palette. */
+export function psdToRgb(normalisedValue, stops = DEFAULT_WATERFALL_STOPS) {
   const v = Math.max(0, Math.min(1, normalisedValue))
 
-  for (let i = 0; i < STOPS.length - 1; i++) {
-    const lo = STOPS[i]
-    const hi = STOPS[i + 1]
+  for (let i = 0; i < stops.length - 1; i++) {
+    const lo = stops[i]
+    const hi = stops[i + 1]
     if (v >= lo.t && v <= hi.t) {
       const span = hi.t - lo.t
       const t = span === 0 ? 0 : (v - lo.t) / span
@@ -31,7 +44,7 @@ export function psdToRgb(normalisedValue) {
 }
 
 /**
- * Normalise a PSD value in dBFS to a 0-1 position on the STOPS gradient,
+ * Normalise a PSD value in dBFS to a 0-1 position on the waterfall gradient,
  * using an explicit min/max window supplied by the caller.
  *
  * Why explicit min/max instead of a fixed -80..0 range?

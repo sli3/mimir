@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { DEFAULT_WATERFALL_STOPS } from '../utils/colourmap.js'
 
 // npm runs from dashboard/frontend; check the active glass cockpit theme.
 const css = readFileSync(resolve(process.cwd(), 'src/theme/glass-cockpit.css'), 'utf8')
@@ -27,6 +28,14 @@ function relativeLuminance(hex) {
 }
 
 describe('theme readability tokens', () => {
+  it('keeps the waterfall fallback stops equal to the glass cockpit theme colours', () => {
+    const tokens = ['noise', 'weak', 'low', 'mid', 'signal', 'strong', 'peak', 'hot', 'hot']
+    DEFAULT_WATERFALL_STOPS.forEach(({ r, g, b }, index) => {
+      const hex = '#' + [r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')
+      expect(hex.toUpperCase()).toBe(readToken(`--wf-${tokens[index]}`).toUpperCase())
+    })
+  })
+
   it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
     'gives dim text at least 4.5:1 contrast against %s', (surface) => {
       const text = relativeLuminance(readToken('--text-dim'))

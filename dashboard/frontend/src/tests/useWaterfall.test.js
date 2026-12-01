@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, renderHook } from '@testing-library/react'
 import React, { useRef } from 'react'
 
 const NUM_PSD_BINS = 2048
@@ -133,11 +133,52 @@ describe('useWaterfall logic', () => {
   })
 })
 
-import { useWaterfall } from '../hooks/useWaterfall.js'
+import { useWaterfall, computeScaleWindow, selectDeviceProfile } from '../hooks/useWaterfall.js'
+import { normalisePsd, psdToRgb } from '../utils/colourmap.js'
 
 describe('useWaterfall hook integration', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+  })
+
+  it('uses theme stops resolved once per mount', () => {
+    const tokens = ['noise', 'weak', 'low', 'mid', 'signal', 'strong', 'peak', 'hot']
+    for (const token of tokens) document.documentElement.style.setProperty(`--wf-${token}`, '#123')
+    try {
+      const { canvas, ctx } = createMockCanvas(10, 100)
+      const canvasRef = { current: canvas }
+      const { rerender } = renderHook(({ psdDb }) => useWaterfall({ canvasRef, psdDb, device: 'hackrf' }), {
+        initialProps: { psdDb: new Array(NUM_PSD_BINS).fill(-40) },
+      })
+      const firstRow = ctx.putImageData.mock.calls[0][0].data
+      expect(Array.from(firstRow.slice(0, 4))).toEqual([17, 34, 51, 255])
+      for (const token of tokens) document.documentElement.style.setProperty(`--wf-${token}`, '#abc')
+      rerender({ psdDb: new Array(NUM_PSD_BINS).fill(-45) })
+      const nextRow = ctx.putImageData.mock.calls[1][0].data
+      expect(Array.from(nextRow.slice(0, 4))).toEqual([17, 34, 51, 255])
+    } finally {
+      for (const token of tokens) document.documentElement.style.removeProperty(`--wf-${token}`)
+    }
+  })
+
+  it('fills every device pixel from the nearest bin on a canvas wider than 2048', () => {
+    const width = 4097
+    const { canvas, ctx } = createMockCanvas(width, 100)
+    // A plain array preserves NaN, which Uint8ClampedArray would silently turn into zero.
+    ctx.createImageData.mockImplementation((w, h) => ({ width: w, height: h, data: new Array(w * h * 4).fill(NaN) }))
+    const psdDb = Array.from({ length: NUM_PSD_BINS }, (_, bin) => -100 + bin / 32)
+    const canvasRef = { current: canvas }
+    renderHook(() => useWaterfall({ canvasRef, psdDb, device: 'hackrf' }))
+    const { data } = ctx.putImageData.mock.calls[0][0]
+    expect(data).toHaveLength(width * 4)
+    expect(data.every(Number.isFinite)).toBe(true)
+    const { scaleMin, scaleMax } = computeScaleWindow(psdDb, selectDeviceProfile('hackrf'))
+    const expected = Array.from({ length: width }, (_, x) => {
+      const bin = Math.floor(x * NUM_PSD_BINS / width)
+      return [...psdToRgb(normalisePsd(psdDb[bin], scaleMin, scaleMax)), 255]
+    }).flat()
+    expect(data).toEqual(expected)
+    expect(ctx.drawImage).toHaveBeenCalledWith(canvas, 0, 1)
   })
 
   it('does not crash when psdDb is null', () => {
