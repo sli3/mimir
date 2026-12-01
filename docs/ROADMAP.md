@@ -53,8 +53,6 @@ over any recalled memory.
 
 **Test counts:** 2269 passing (1678 pytest + 591 Vitest), 0 failures.
 
-(awaiting hardware check)
-
 ### Phase 76 — Demo Mode (--demo flag) for scan.py ✅
 
 **Goal:** Let operators run the full, genuinely live, interactive Mimir dashboard against a looping replayed SigMF capture with no SDR hardware attached and no live network dependency on the yubaba LLM server (cached responses instead). Built for SDR Conference 2026 (Flinders University, Adelaide, 29 Sep–2 Oct) so the operator can take real questions from the audience and click through the dashboard interactively, instead of playing back pre-recorded video.
