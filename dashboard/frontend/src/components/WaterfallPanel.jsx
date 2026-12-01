@@ -6,6 +6,7 @@ import { freqMatches } from '../utils/frequency.js'
 import { readThemeToken, withAlpha } from '../utils/themeColours.js'
 
 export const WATERFALL_LABEL_WIDTH = 0
+export const WATERFALL_BORDER_WIDTH = 3
 
 const SAMPLE_RATE_HZ = 2_000_000
 
@@ -81,7 +82,7 @@ const STRIP_CONFIGS = [
   { freq_hz: 1090000000, label: '1090.0 MHz',   name: 'ADS-B',        colourVar: '--neon-magenta'},
 ]
 
-/** Render device-pixel waterfall rows with CSS-coordinate markers and crosshair. */
+/** Render device-pixel waterfall rows with CSS-coordinate overlays and an explicit shared border width. */
 function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, singleBand, hideSidebar, device, markers, onStripScroll }) {
   const canvasRef = useRef(null)
   const crosshairRef = useRef(null)
@@ -196,7 +197,10 @@ function WaterfallStrip({ config, latestPsd, focusedFreq, focusFrequency, single
       flexDirection: 'row',
       flex: 1,
       borderBottom: '1px solid var(--border)',
-      borderLeft: isActive ? '3px solid var(--border-active)' : '3px solid transparent',
+      // Keep width and style independent of CSS-variable colour parsing.
+      borderLeftWidth: WATERFALL_BORDER_WIDTH,
+      borderLeftStyle: 'solid',
+      borderLeftColor: isActive ? 'var(--border-active)' : 'transparent',
       background: isActive ? 'rgba(0,255,255,0.03)' : 'transparent',
     }}>
       {!hideSidebar && (

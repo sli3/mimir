@@ -1,11 +1,10 @@
 import { useRef, useEffect, useCallback, useState } from 'react'
 import { useCanvasSize } from '../hooks/useCanvasSize.js'
-import { WATERFALL_LABEL_WIDTH } from './WaterfallPanel.jsx'
+import { WATERFALL_LABEL_WIDTH, WATERFALL_BORDER_WIDTH } from './WaterfallPanel.jsx'
 import { freqMatches } from '../utils/frequency.js'
 import { readThemeToken, withAlpha } from '../utils/themeColours.js'
 
 const SAMPLE_RATE_HZ = 2_000_000
-const DB_GUTTER = 40
 const MHZ_GUTTER = 18
 
 /** Select the newest spectrum row matching the focused frequency tolerance. */
@@ -21,7 +20,8 @@ function findLatestSpectrum(spectrumUpdates, focusedFreq) {
   return null
 }
 
-/** Draw a DPR-scaled spectrum, axes and display-only crosshair.
+/** Draw a DPR-scaled spectrum and display-only crosshair aligned with the waterfall.
+ *  The plot spans the canvas width with backed dB labels inside the plot.
  *  thresholdDb is dB above the noise floor; its drawn line is an estimate.
  *  Clear the crosshair on a band change. */
 export default function SpectrometerBar({ spectrumUpdates, focusedFreq, thresholdDb = null }) {
@@ -39,7 +39,8 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
   /**
    * Handle a click on the spectrometer canvas.
    *
-   * Use CSS coordinates within the plot, ignoring the dB and MHz gutters.
+   * Map the full CSS canvas width like the waterfall, ignoring the MHz gutter
+   * and positions outside the canvas.
    * Store a band-keyed cursor for redraw without changing focus frequency.
    */
   const handleClick = useCallback((e) => {
@@ -48,10 +49,9 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     const rect = canvas.getBoundingClientRect()
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
-    const plotWidth = rect.width - DB_GUTTER
-    if (plotWidth <= 0 || x < DB_GUTTER || x > rect.width || y < 0 || y > rect.height - MHZ_GUTTER) return
-    // The read-only cursor spans the plot width, excluding the dB gutter.
-    const relativeX = (x - DB_GUTTER) / plotWidth
+    if (rect.width <= 0 || x < 0 || x > rect.width || y < 0 || y > rect.height - MHZ_GUTTER) return
+    // Use the waterfall's full-width mapping for the read-only cursor.
+    const relativeX = x / rect.width
     const rawFreq = focusedFreq + (relativeX - 0.5) * SAMPLE_RATE_HZ
     setCrosshair({ x, frequency: rawFreq, focusedFreq })
   }, [focusedFreq])
@@ -64,23 +64,23 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     if (!ctx) return
 
     const { width, height, dpr } = canvasSize
-    const plotWidth = width - DB_GUTTER
     const plotTop = 8
     const plotBottom = height - MHZ_GUTTER
     const plotHeight = plotBottom - plotTop
-    if (plotWidth <= 0 || plotHeight <= 0) return
+    if (width <= 0 || plotHeight <= 0) return
 
     const accent = readThemeToken('--accent', '#49D3E8')
     const dim = readThemeToken('--text-dim', '#8FA1B3')
     const grid = readThemeToken('--line', 'rgba(160, 190, 220, .10)')
     const warn = readThemeToken('--warn', '#F2B544')
     const font = readThemeToken('--font-mono', 'monospace')
+    const background = readThemeToken('--bg-deep', '#0A0F14')
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.setLineDash([])
     ctx.textAlign = 'left'
     ctx.textBaseline = 'alphabetic'
     ctx.font = `11px ${font}`
-    ctx.fillStyle = readThemeToken('--bg-deep', '#0A0F14')
+    ctx.fillStyle = background
     ctx.fillRect(0, 0, width, height)
 
     const latest = findLatestSpectrum(spectrumUpdates, focusedFreq)
@@ -105,19 +105,16 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     /** Map a power value to CSS plot height using the rounded dB range. */
     const toY = (value) => plotBottom - ((value - minDb) / (maxDb - minDb)) * plotHeight
 
-    // Label dB ticks at 10 dB, using 20 dB when the vertical spacing is tight.
+    // Draw dB grid lines at 10 dB, using 20 dB when vertical spacing is tight.
     const dbStep = plotHeight * 10 / (maxDb - minDb) < 16 ? 20 : 10
     ctx.lineWidth = 1
     for (let db = Math.ceil(minDb / dbStep) * dbStep; db <= maxDb; db += dbStep) {
       const y = toY(db)
       ctx.beginPath()
-      ctx.moveTo(DB_GUTTER, y)
+      ctx.moveTo(0, y)
       ctx.lineTo(width, y)
       ctx.strokeStyle = grid
       ctx.stroke()
-      const label = `${db}`
-      ctx.fillStyle = dim
-      ctx.fillText(label, Math.max(0, DB_GUTTER - ctx.measureText(label).width - 6), Math.max(11, y + 4))
     }
 
     if (focusedFreq != null) {
@@ -127,7 +124,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
       const mhzStep = 0.5
       const precision = mhzStep < 0.1 ? 3 : 1
       for (let mhz = Math.ceil(startMhz / mhzStep) * mhzStep; mhz <= endMhz; mhz += mhzStep) {
-        const x = DB_GUTTER + ((mhz - startMhz) / (endMhz - startMhz)) * plotWidth
+        const x = ((mhz - startMhz) / (endMhz - startMhz)) * width
         ctx.beginPath()
         ctx.moveTo(x, plotTop)
         ctx.lineTo(x, plotBottom)
@@ -136,13 +133,13 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
         const label = `${mhz.toFixed(precision)} MHz`
         const labelWidth = ctx.measureText(label).width
         ctx.fillStyle = dim
-        ctx.fillText(label, Math.max(DB_GUTTER, Math.min(width - labelWidth, x - labelWidth / 2)), height - 3)
+        ctx.fillText(label, Math.max(0, Math.min(width - labelWidth, x - labelWidth / 2)), height - 3)
       }
     }
 
     if (finiteBins.length > 0) {
       // Average bins into CSS-pixel columns; device pixels only affect sharpness.
-      const columns = Math.max(1, Math.floor(plotWidth))
+      const columns = Math.max(1, Math.floor(width))
       const points = []
       for (let column = 0; column < columns; column++) {
         const start = Math.floor(column * psd.length / columns)
@@ -155,7 +152,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
             count++
           }
         }
-        points.push({ x: DB_GUTTER + column * plotWidth / columns, y: toY(count ? sum / count : minDb) })
+        points.push({ x: column * width / columns, y: toY(count ? sum / count : minDb) })
       }
       ctx.beginPath()
       ctx.moveTo(points[0].x, points[0].y)
@@ -171,7 +168,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
       ctx.stroke()
 
       ctx.lineTo(width, plotBottom)
-      ctx.lineTo(DB_GUTTER, plotBottom)
+      ctx.lineTo(0, plotBottom)
       ctx.closePath()
       const gradient = ctx.createLinearGradient(0, plotTop, 0, plotBottom)
       gradient.addColorStop(0, withAlpha(accent, 0.35))
@@ -181,7 +178,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     } else {
       const y = plotTop + plotHeight / 2
       ctx.beginPath()
-      ctx.moveTo(DB_GUTTER, y)
+      ctx.moveTo(0, y)
       ctx.lineTo(width, y)
       ctx.strokeStyle = dim
       ctx.lineWidth = 1
@@ -192,17 +189,27 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
       const y = toY(thresholdLevel)
       ctx.beginPath()
       ctx.setLineDash([6, 4])
-      ctx.moveTo(DB_GUTTER, y)
+      ctx.moveTo(0, y)
       ctx.lineTo(width, y)
       ctx.strokeStyle = warn
       ctx.lineWidth = 1
       ctx.stroke()
       ctx.setLineDash([])
       ctx.fillStyle = warn
-      ctx.fillText('Threshold', DB_GUTTER + 4, Math.max(11, y - 4))
+      ctx.fillText('Threshold', width - ctx.measureText('Threshold').width - 4, Math.max(11, y - 4))
     }
 
-    if (crosshair !== null && crosshair.focusedFreq === focusedFreq && crosshair.x >= DB_GUTTER && crosshair.x <= width) {
+    // Back dB labels over the trace and grid, keeping text and backing above the MHz row.
+    for (let db = Math.ceil(minDb / dbStep) * dbStep; db <= maxDb; db += dbStep) {
+      const label = `${db}`
+      const labelY = Math.max(plotTop + 11, Math.min(plotBottom - 2, toY(db) + 4))
+      ctx.fillStyle = withAlpha(background, 0.75)
+      ctx.fillRect(2, labelY - 11, ctx.measureText(label).width + 4, 13)
+      ctx.fillStyle = dim
+      ctx.fillText(label, 4, labelY)
+    }
+
+    if (crosshair !== null && crosshair.focusedFreq === focusedFreq && crosshair.x >= 0 && crosshair.x <= width) {
       const cx = crosshair.x
       ctx.beginPath()
       ctx.setLineDash([3, 3])
@@ -217,7 +224,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
         const freqLabel = (crosshair.frequency / 1e6).toFixed(3) + ' MHz'
         ctx.font = `11px ${font}`
         const labelWidth = ctx.measureText(freqLabel).width
-        const labelX = Math.max(DB_GUTTER + 4, cx + labelWidth + 8 < width ? cx + 4 : cx - labelWidth - 4)
+        const labelX = Math.max(4, cx + labelWidth + 8 < width ? cx + 4 : cx - labelWidth - 4)
         ctx.fillStyle = accent
         ctx.fillText(freqLabel, labelX, 24)
       }
@@ -238,7 +245,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
         flexDirection: 'row',
       }}
     >
-      <div style={{ width: WATERFALL_LABEL_WIDTH, flexShrink: 0 }} />
+      <div style={{ width: WATERFALL_LABEL_WIDTH + WATERFALL_BORDER_WIDTH, flexShrink: 0 }} />
       <canvas
         ref={canvasRef}
         style={{

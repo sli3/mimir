@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, fireEvent } from '@testing-library/react'
 import SpectrometerBar from '../components/SpectrometerBar.jsx'
-import { WATERFALL_LABEL_WIDTH } from '../components/WaterfallPanel.jsx'
+import WaterfallPanel, { WATERFALL_LABEL_WIDTH, WATERFALL_BORDER_WIDTH } from '../components/WaterfallPanel.jsx'
 
 const mockFocusFrequency = vi.fn()
 const mockCanvasSize = vi.hoisted(() => ({ width: 300, height: 180, dpr: 1, pixelWidth: 300, pixelHeight: 180 }))
 
 vi.mock('../hooks/useCanvasSize.js', () => ({
   useCanvasSize: () => mockCanvasSize,
+}))
+
+vi.mock('../hooks/useSocket.js', () => ({
+  useSocket: () => ({ spectrumUpdates: [], device: null }),
+}))
+
+vi.mock('../hooks/useWaterfall.js', () => ({
+  useWaterfall: vi.fn(),
 }))
 
 describe('SpectrometerBar', () => {
@@ -27,7 +35,7 @@ describe('SpectrometerBar', () => {
     expect(ctx.fillText).toHaveBeenCalledWith('98.0 MHz', expect.any(Number), 177)
   })
 
-  it('maps clicks across the CSS plot width excluding the dB gutter', () => {
+  it('maps clicks across the full CSS canvas width at DPR 2', () => {
     Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 360 })
     const ctx = document.createElement('canvas').getContext('2d')
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
@@ -36,12 +44,12 @@ describe('SpectrometerBar', () => {
     canvas.width = 600
     canvas.height = 360
     canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 300, height: 180 })
-    fireEvent.click(canvas, { clientX: 245, clientY: 52 })
+    fireEvent.click(canvas, { clientX: 235, clientY: 52 })
     expect(ctx.fillText).toHaveBeenCalledWith('98.500 MHz', expect.any(Number), 24)
-    expect(ctx.moveTo).toHaveBeenCalledWith(235, 8)
+    expect(ctx.moveTo).toHaveBeenCalledWith(225, 8)
   })
 
-  it.each([[20, 50], [170, 170]])('ignores a click in a gutter at (%s, %s)', (x, y) => {
+  it.each([[-1, 50], [301, 50], [170, -1], [170, 170], [170, 181]])('ignores a click outside the canvas or in the MHz gutter at (%s, %s)', (x, y) => {
     const ctx = document.createElement('canvas').getContext('2d')
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
     const { container } = render(<SpectrometerBar spectrumUpdates={[]} focusedFreq={98_000_000} />)
@@ -50,6 +58,80 @@ describe('SpectrometerBar', () => {
     ctx.setLineDash.mockClear()
     fireEvent.click(canvas, { clientX: x, clientY: y })
     expect(ctx.setLineDash).not.toHaveBeenCalledWith([3, 3])
+  })
+
+  it.each([0, 20, 150, 225, 300])('matches the waterfall frequency label at CSS x=%s at DPR 2', (x) => {
+    Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 360 })
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    const { container } = render(<>
+      <SpectrometerBar spectrumUpdates={[]} focusedFreq={98_000_000} />
+      <WaterfallPanel focusedFreq={98_000_000} focusFrequency={mockFocusFrequency} singleBand />
+    </>)
+    const [spectrum, waterfall] = container.querySelectorAll('canvas')
+    for (const canvas of [spectrum, waterfall]) {
+      canvas.width = 600
+      canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 300, height: 180 })
+    }
+    ctx.fillText.mockClear()
+    fireEvent.click(waterfall, { clientX: x + 10, clientY: 52 })
+    const waterfallLabel = ctx.fillText.mock.calls.find(([text]) => text.endsWith(' MHz'))[0]
+    expect(waterfallLabel).toBe(`${((98_000_000 + (x / 300 - 0.5) * 2_000_000) / 1e6).toFixed(3)} MHz`)
+
+    ctx.fillText.mockClear()
+    fireEvent.click(spectrum, { clientX: x + 10, clientY: 52 })
+    expect(ctx.fillText).toHaveBeenCalledWith(waterfallLabel, expect.any(Number), 24)
+    const label = ctx.fillText.mock.calls.find(([text]) => text === waterfallLabel)
+    expect(label[1]).toBeGreaterThanOrEqual(4)
+    expect(ctx.moveTo).toHaveBeenCalledWith(x, 8)
+  })
+
+  it('draws the PSD curve and threshold from the left edge to the full canvas width', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    render(<SpectrometerBar
+      spectrumUpdates={[{ center_freq_hz: 98_000_000, psd_db: new Array(8).fill(-50) }]}
+      focusedFreq={98_000_000}
+      thresholdDb={5}
+    />)
+    // Locate the curve's initial move before its first quadratic segment.
+    const firstCurveOrder = ctx.quadraticCurveTo.mock.invocationCallOrder[0]
+    const curveMoves = ctx.moveTo.mock.calls.filter((_, i) => ctx.moveTo.mock.invocationCallOrder[i] < firstCurveOrder)
+    expect(curveMoves.at(-1)).toEqual([0, 162])
+    expect(ctx.quadraticCurveTo.mock.calls.at(-1)).toEqual([299, 162, 300, 162])
+    expect(ctx.lineTo).toHaveBeenCalledWith(0, 162)
+
+    // The dashed threshold segment must also span both canvas edges.
+    const dashIndex = ctx.setLineDash.mock.calls.findIndex(([dash]) => dash[0] === 6)
+    const dashOrder = ctx.setLineDash.mock.invocationCallOrder[dashIndex]
+    const thresholdMove = ctx.moveTo.mock.calls.find((_, i) => ctx.moveTo.mock.invocationCallOrder[i] > dashOrder)
+    const thresholdEnd = ctx.lineTo.mock.calls.find((_, i) => ctx.lineTo.mock.invocationCallOrder[i] > dashOrder)
+    expect(thresholdMove).toEqual([0, 85])
+    expect(thresholdEnd).toEqual([300, 85])
+  })
+
+  it('backs dB labels inside the plot and keeps them clear of the MHz row', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    ctx.measureText.mockImplementation((text) => ({ width: text.length * 6 }))
+    render(<SpectrometerBar
+      spectrumUpdates={[{ center_freq_hz: 98_000_000, psd_db: [-100, -20] }]}
+      focusedFreq={98_000_000}
+    />)
+    const labels = ctx.fillText.mock.calls.filter(([text]) => /^-?\d+$/.test(text))
+    expect(labels.length).toBeGreaterThan(0)
+    for (const [text, x, y] of labels) {
+      expect(x).toBe(4)
+      expect(y - 11).toBeGreaterThanOrEqual(8)
+      expect(y + 2).toBeLessThanOrEqual(162)
+      expect(ctx.fillRect).toHaveBeenCalledWith(2, y - 11, text.length * 6 + 4, 13)
+    }
+    const firstMhzLabel = ctx.fillText.mock.calls.find(([text]) => text === '97.0 MHz')
+    expect(firstMhzLabel).toEqual(['97.0 MHz', 0, 177])
+    for (const [text, x] of ctx.fillText.mock.calls.filter(([text]) => text.endsWith(' MHz'))) {
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x + text.length * 6).toBeLessThanOrEqual(300)
+    }
   })
 
   it.each([null, undefined, NaN, Infinity, -Infinity, '10'])(
@@ -78,8 +160,9 @@ describe('SpectrometerBar', () => {
     // The 10th percentile is 9 dB; the estimate is 19 dB on the 0..90 axis.
     const y = 162 - (19 / 90) * 154
     expect(ctx.setLineDash).toHaveBeenCalledWith([6, 4])
-    expect(ctx.moveTo).toHaveBeenCalledWith(40, y)
-    expect(ctx.fillText).toHaveBeenCalledWith('Threshold', 44, y - 4)
+    expect(ctx.moveTo).toHaveBeenCalledWith(0, y)
+    expect(ctx.lineTo).toHaveBeenCalledWith(300, y)
+    expect(ctx.fillText).toHaveBeenCalledWith('Threshold', 300 - ctx.measureText('Threshold').width - 4, y - 4)
     expect(ctx.quadraticCurveTo).toHaveBeenCalled()
     expect(ctx.createLinearGradient).toHaveBeenCalledWith(0, 8, 0, 162)
   })
@@ -118,6 +201,7 @@ describe('SpectrometerBar', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
     document.documentElement.style.setProperty('--accent', '#123456')
     document.documentElement.style.setProperty('--font-mono', 'Test Mono, monospace')
+    document.documentElement.style.setProperty('--bg-deep', '#102030')
     try {
       render(<SpectrometerBar
         spectrumUpdates={[{ center_freq_hz: 98_000_000, psd_db: new Array(2048).fill(-50) }]}
@@ -126,6 +210,7 @@ describe('SpectrometerBar', () => {
       />)
       expect(assignments).toContainEqual(['strokeStyle', '#123456'])
       expect(assignments).toContainEqual(['font', '11px Test Mono, monospace'])
+      expect(assignments).toContainEqual(['fillStyle', 'rgba(16, 32, 48, 0.75)'])
       for (const [, value] of assignments) {
         if (typeof value === 'string') expect(value).not.toContain('var(')
       }
@@ -135,6 +220,7 @@ describe('SpectrometerBar', () => {
     } finally {
       document.documentElement.style.removeProperty('--accent')
       document.documentElement.style.removeProperty('--font-mono')
+      document.documentElement.style.removeProperty('--bg-deep')
     }
   })
 
@@ -190,11 +276,11 @@ describe('SpectrometerBar', () => {
     // First child should be the spacer div
     const spacer = children[0]
     expect(spacer).toBeInTheDocument()
-    expect(spacer.style.width).toBe(`${WATERFALL_LABEL_WIDTH}px`)
+    expect(spacer.style.width).toBe(`${WATERFALL_LABEL_WIDTH + WATERFALL_BORDER_WIDTH}px`)
     expect(spacer.style.flexShrink).toBe('0')
   })
 
-  it('canvas spans full width when label width is 0', () => {
+  it('canvas fills the remaining width after the waterfall spacer', () => {
     const { container } = render(
       <SpectrometerBar
         spectrumUpdates={[]}
@@ -205,7 +291,7 @@ describe('SpectrometerBar', () => {
     const wrapper = container.firstChild
     const canvas = wrapper.querySelector('canvas')
     expect(canvas).toBeInTheDocument()
-    // When WATERFALL_LABEL_WIDTH is 0, the canvas fills the container
+    // The canvas fills the width remaining after the label and border spacer.
     expect(canvas.style.flex).toBe('1 1 0%')
   })
 
@@ -339,7 +425,7 @@ describe('SpectrometerBar', () => {
       canvas.height = 64
       canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 64 })
 
-      fireEvent.click(canvas, { clientX: 235, clientY: 32 })
+      fireEvent.click(canvas, { clientX: 225, clientY: 32 })
       expect(mockCtx.setLineDash).toHaveBeenCalledWith([3, 3])
       expect(mockCtx.fillText).toHaveBeenCalledWith('98.500 MHz', expect.any(Number), 24)
 

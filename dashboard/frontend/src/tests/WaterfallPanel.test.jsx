@@ -20,7 +20,7 @@ vi.mock('../hooks/useWaterfall.js', () => ({
   useWaterfall: vi.fn(),
 }))
 
-import WaterfallPanel from '../components/WaterfallPanel.jsx'
+import WaterfallPanel, { WATERFALL_BORDER_WIDTH } from '../components/WaterfallPanel.jsx'
 import { useSocket } from '../hooks/useSocket.js'
 import { useWaterfall } from '../hooks/useWaterfall.js'
 
@@ -32,6 +32,18 @@ describe('WaterfallPanel', () => {
     useWaterfall.mockClear()
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it.each([98_000_000, null])('uses the shared strip border width when focusedFreq is %s', (focusedFreq) => {
+    const { container } = render(<WaterfallPanel focusedFreq={focusedFreq} focusFrequency={mockFocusFrequency} />)
+    const strips = Array.from(container.firstChild.children)
+    expect(strips).toHaveLength(7)
+    // Check explicit width and style for active and transparent strips without
+    // requiring jsdom to resolve the active colour's CSS variable.
+    for (const strip of strips) {
+      expect(strip.style.borderLeftWidth).toBe(`${WATERFALL_BORDER_WIDTH}px`)
+      expect(strip.style.borderLeftStyle).toBe('solid')
+    }
+  })
 
   it('ticks markers against device-pixel height at DPR 2', () => {
     Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 400 })
