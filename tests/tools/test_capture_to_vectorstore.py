@@ -8,6 +8,7 @@ Console tests use fake SoapySDR bindings and restore logging after each case.
 import argparse
 import io
 import logging
+import os
 import sys
 from collections.abc import Iterator
 from functools import partial
@@ -807,10 +808,11 @@ def test_capture_complete_header_and_counts(
     console_capture: dict, capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch, device: str,
 ) -> None:
-    """Check header continuation alignment, counts and calibration command."""
+    """Check header alignment, counts and calibration advice at 80 columns."""
+    # Preserve shutil's tuple-compatible result for pytest's terminal writer.
     monkeypatch.setattr(
         _console.shutil, "get_terminal_size",
-        MagicMock(return_value=argparse.Namespace(columns=80)),
+        lambda **_: os.terminal_size((80, 24)),
     )
     console_capture["args"].device = device
     capture_to_vectorstore.main()
