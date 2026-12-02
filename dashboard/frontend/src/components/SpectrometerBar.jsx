@@ -3,6 +3,7 @@ import { useCanvasSize } from '../hooks/useCanvasSize.js'
 import { WATERFALL_LABEL_WIDTH, WATERFALL_BORDER_WIDTH } from './WaterfallPanel.jsx'
 import { freqMatches } from '../utils/frequency.js'
 import { readThemeToken, withAlpha } from '../utils/themeColours.js'
+import { smoothSpectrum } from '../utils/spectrumSmoothing.js'
 
 const SAMPLE_RATE_HZ = 2_000_000
 const MHZ_GUTTER = 18
@@ -20,13 +21,14 @@ function findLatestSpectrum(spectrumUpdates, focusedFreq) {
   return null
 }
 
-/** Draw a DPR-scaled spectrum and display-only crosshair aligned with the waterfall.
+/** Draw a time-smoothed DPR-scaled spectrum and display-only crosshair aligned with the waterfall.
  *  The plot spans the canvas width with backed dB labels inside the plot.
- *  thresholdDb is dB above the noise floor; its drawn line is an estimate.
+ *  thresholdDb is dB above the raw noise floor; its drawn line is an estimate.
  *  Clear the crosshair on a band change. */
 export default function SpectrometerBar({ spectrumUpdates, focusedFreq, thresholdDb = null }) {
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
+  const smoothedRef = useRef(null)
   const [crosshair, setCrosshair] = useState(null)
   const canvasSize = useCanvasSize(canvasRef)
 
@@ -84,8 +86,24 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     ctx.fillRect(0, 0, width, height)
 
     const latest = findLatestSpectrum(spectrumUpdates, focusedFreq)
-    const psd = latest ? latest.psd_db : null
-    const finiteBins = psd ? Array.from(psd).filter(Number.isFinite) : []
+    const rawPsd = latest ? latest.psd_db : null
+    const previous = smoothedRef.current
+    // Apply each source row once, including StrictMode and cursor-only redraws.
+    if (!latest) {
+      smoothedRef.current = null
+    } else if (previous?.source !== latest || previous.focusedFreq !== focusedFreq) {
+      const dtSec = Number.isFinite(latest.ts) && Number.isFinite(previous?.ts)
+        ? (latest.ts - previous.ts) / 1000 : NaN
+      smoothedRef.current = {
+        values: smoothSpectrum(previous?.focusedFreq === focusedFreq ? previous.values : null, rawPsd, dtSec),
+        ts: latest.ts,
+        focusedFreq,
+        source: latest,
+      }
+    }
+    const psd = smoothedRef.current?.values ?? null
+    // Keep the threshold estimate tied to the raw frame, before display smoothing.
+    const finiteBins = rawPsd ? Array.from(rawPsd).filter(Number.isFinite) : []
     let thresholdLevel = null
     if (Number.isFinite(thresholdDb) && finiteBins.length >= 8) {
       // Mirrors features.py NOISE_FLOOR_PERCENTILE (10th percentile). This is
@@ -97,7 +115,8 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
       const noiseFloor = sorted[lower] + (sorted[upper] - sorted[lower]) * (index - lower)
       thresholdLevel = noiseFloor + thresholdDb
     }
-    const levels = finiteBins.length ? finiteBins : [-100, -20]
+    const smoothedBins = psd ? psd.filter(Number.isFinite) : []
+    const levels = smoothedBins.length ? smoothedBins : [-100, -20]
     const minLevel = Math.min(...levels, thresholdLevel ?? Infinity)
     const maxLevel = Math.max(...levels, thresholdLevel ?? -Infinity)
     const minDb = Math.floor(minLevel / 10) * 10
@@ -137,8 +156,8 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
       }
     }
 
-    if (finiteBins.length > 0) {
-      // Average bins into CSS-pixel columns; device pixels only affect sharpness.
+    if (smoothedBins.length > 0) {
+      // Average smoothed bins into CSS-pixel columns; DPR only affects sharpness.
       const columns = Math.max(1, Math.floor(width))
       const points = []
       for (let column = 0; column < columns; column++) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { StrictMode } from 'react'
 import { render, fireEvent } from '@testing-library/react'
 import SpectrometerBar from '../components/SpectrometerBar.jsx'
 import WaterfallPanel, { WATERFALL_LABEL_WIDTH, WATERFALL_BORDER_WIDTH } from '../components/WaterfallPanel.jsx'
@@ -23,6 +24,68 @@ describe('SpectrometerBar', () => {
     Object.assign(mockCanvasSize, { width: 300, height: 180, dpr: 1, pixelWidth: 300, pixelHeight: 180 })
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('smooths each new frame once across StrictMode and crosshair redraws', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    // Fixed end bins keep the axis at -100..-20 while the middle bin changes.
+    const first = { center_freq_hz: 98_000_000, psd_db: [-100, -80, -20], ts: 1000 }
+    const second = { ...first, psd_db: [-100, -40, -20], ts: 1200 }
+    const { container, rerender } = render(<StrictMode>
+      <SpectrometerBar spectrumUpdates={[first]} focusedFreq={98_000_000} />
+    </StrictMode>)
+    ctx.quadraticCurveTo.mockClear()
+    rerender(<StrictMode>
+      <SpectrometerBar spectrumUpdates={[second, first]} focusedFreq={98_000_000} />
+    </StrictMode>)
+    const points = ctx.quadraticCurveTo.mock.calls.map((args) => [...args])
+    const expectedDb = -80 + (1 - Math.exp(-1)) * 40
+    expect(points[150][1]).toBeCloseTo(162 - (expectedDb + 100) / 80 * 154)
+    expect(points[150][1]).toBeGreaterThan(162 - 60 / 80 * 154)
+    expect(points[150][1]).toBeLessThan(162 - 20 / 80 * 154)
+    const canvas = container.querySelector('canvas')
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 180 })
+    ctx.quadraticCurveTo.mockClear()
+    fireEvent.click(canvas, { clientX: 150, clientY: 50 })
+    expect(ctx.quadraticCurveTo.mock.calls).toEqual(points)
+  })
+
+  it.each(['band', 'missing timestamp', 'non-finite timestamp', 'gap', 'length', 'non-positive time'])(
+    'draws raw data after a reset caused by %s', (reason) => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+      const first = { center_freq_hz: 98_000_000, psd_db: [-100, -80, -20], ts: 1000 }
+      const second = { ...first, psd_db: [-100, -40, -20], ts: 1200 }
+      const { rerender } = render(<SpectrometerBar spectrumUpdates={[first]} focusedFreq={98_000_000} />)
+      if (reason === 'band') second.center_freq_hz = 100_000_000
+      if (reason === 'missing timestamp') delete second.ts
+      if (reason === 'non-finite timestamp') second.ts = NaN
+      if (reason === 'non-positive time') second.ts = 1000
+      if (reason === 'length') second.psd_db.push(-20)
+      if (reason === 'gap') rerender(<SpectrometerBar spectrumUpdates={[]} focusedFreq={98_000_000} />)
+      ctx.quadraticCurveTo.mockClear()
+      rerender(<SpectrometerBar spectrumUpdates={[second]} focusedFreq={second.center_freq_hz} />)
+      const middleColumn = reason === 'length' ? 75 : 100
+      expect(ctx.quadraticCurveTo.mock.calls[middleColumn][1]).toBeCloseTo(162 - 60 / 80 * 154)
+    }
+  )
+
+  it('estimates the threshold from the raw new frame while smoothing the curve', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    // End bins anchor the axis; the raw 10th percentile moves from -80 to -40.
+    const first = { center_freq_hz: 98_000_000, psd_db: [-100, ...Array(18).fill(-80), -20], ts: 1000 }
+    const second = { ...first, psd_db: [-100, ...Array(18).fill(-40), -20], ts: 1200 }
+    const { rerender } = render(<SpectrometerBar spectrumUpdates={[first]} focusedFreq={98_000_000} thresholdDb={5} />)
+    ctx.moveTo.mockClear()
+    ctx.setLineDash.mockClear()
+    rerender(<SpectrometerBar spectrumUpdates={[second]} focusedFreq={98_000_000} thresholdDb={5} />)
+    const dashIndex = ctx.setLineDash.mock.calls.findIndex(([dash]) => dash[0] === 6)
+    const dashOrder = ctx.setLineDash.mock.invocationCallOrder[dashIndex]
+    const thresholdMove = ctx.moveTo.mock.calls.find((_, i) => ctx.moveTo.mock.invocationCallOrder[i] > dashOrder)
+    expect(thresholdMove[0]).toBe(0)
+    expect(thresholdMove[1]).toBeCloseTo(162 - 65 / 80 * 154)
+  })
 
   it('uses a 180px container and scales CSS drawing at DPR 2', () => {
     Object.assign(mockCanvasSize, { dpr: 2, pixelWidth: 600, pixelHeight: 360 })
