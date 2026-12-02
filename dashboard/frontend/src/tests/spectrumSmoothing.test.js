@@ -2,22 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { smoothSpectrum, SPECTRUM_RISE_TAU_SEC, SPECTRUM_FALL_TAU_SEC } from '../utils/spectrumSmoothing.js'
 
 describe('smoothSpectrum', () => {
-  it('uses about 0.05 s for rising bins and about 1 s for falling bins', () => {
+  it('uses about 0.05 s for rising bins and about 0.5 s for falling bins', () => {
     expect(SPECTRUM_RISE_TAU_SEC).toBe(0.05)
-    expect(SPECTRUM_FALL_TAU_SEC).toBe(1.0)
+    expect(SPECTRUM_FALL_TAU_SEC).toBe(0.5)
     expect(smoothSpectrum([-100], [-60], 0.2)[0]).toBeCloseTo(-100 + (1 - Math.exp(-4)) * 40)
-    expect(smoothSpectrum([-60], [-100], 0.2)[0]).toBeCloseTo(-60 - (1 - Math.exp(-0.2)) * 40)
+    expect(smoothSpectrum([-60], [-100], 0.2)[0]).toBeCloseTo(-60 - (1 - Math.exp(-0.4)) * 40)
   })
 
-  it('moves about 98 percent towards a rising step and 18 percent towards a falling step after 0.2 s', () => {
+  it('moves about 98 percent towards a rising step and 33 percent towards a falling step after 0.2 s', () => {
     expect(smoothSpectrum([0], [100], 0.2)[0]).toBeCloseTo(98.1684, 4)
-    expect(100 - smoothSpectrum([100], [0], 0.2)[0]).toBeCloseTo(18.1269, 4)
+    expect(100 - smoothSpectrum([100], [0], 0.2)[0]).toBeCloseTo(32.9680, 4)
   })
 
   it('chooses the rise or fall weight independently for each bin', () => {
     const result = smoothSpectrum([-100, -60], [-60, -100], 0.2)
     expect(result[0]).toBeCloseTo(-100 + (1 - Math.exp(-4)) * 40)
-    expect(result[1]).toBeCloseTo(-60 - (1 - Math.exp(-0.2)) * 40)
+    expect(result[1]).toBeCloseTo(-60 - (1 - Math.exp(-0.4)) * 40)
   })
 
   it('leaves equal bin values unchanged', () => {

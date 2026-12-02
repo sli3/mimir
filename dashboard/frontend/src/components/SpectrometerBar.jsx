@@ -22,7 +22,7 @@ function findLatestSpectrum(spectrumUpdates, focusedFreq) {
 }
 
 /** Draw a time-smoothed DPR-scaled spectrum and display-only crosshair aligned with the waterfall.
- *  The line rises fast (about 0.05 s) and falls slowly (about 1 s).
+ *  The line rises fast (about 0.05 s) and falls slowly (about 0.5 s).
  *  The plot spans the canvas width with backed dB labels inside the plot.
  *  thresholdDb is dB above the raw noise floor; its drawn line is an estimate.
  *  Clear the crosshair on a band change. */
@@ -89,7 +89,7 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     const latest = findLatestSpectrum(spectrumUpdates, focusedFreq)
     const rawPsd = latest ? latest.psd_db : null
     const previous = smoothedRef.current
-    // Rise fast (about 0.05 s) and fall slowly (about 1 s), applying each source
+    // Rise fast (about 0.05 s) and fall slowly (about 0.5 s), applying each source
     // row once, including StrictMode and cursor-only redraws.
     if (!latest) {
       smoothedRef.current = null

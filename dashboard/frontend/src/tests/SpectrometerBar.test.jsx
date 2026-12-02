@@ -59,11 +59,11 @@ describe('SpectrometerBar', () => {
     const { rerender } = render(<SpectrometerBar spectrumUpdates={[first]} focusedFreq={98_000_000} />)
     ctx.quadraticCurveTo.mockClear()
     rerender(<SpectrometerBar spectrumUpdates={[second, first]} focusedFreq={98_000_000} />)
-    const expectedDb = -40 - (1 - Math.exp(-0.2 / 1.0)) * 40
+    const expectedDb = -40 - (1 - Math.exp(-0.2 / 0.5)) * 40
     const y = ctx.quadraticCurveTo.mock.calls[150][1]
     expect(y).toBeCloseTo(162 - (expectedDb + 100) / 80 * 154)
     expect(y).toBeGreaterThan(162 - 60 / 80 * 154)
-    expect(y).toBeLessThan(162 - 50 / 80 * 154)
+    expect(y).toBeLessThan(162 - 40 / 80 * 154)
   })
 
   it.each(['band', 'missing timestamp', 'non-finite timestamp', 'gap', 'length', 'non-positive time'])(

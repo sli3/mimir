@@ -1,7 +1,7 @@
 export const SPECTRUM_RISE_TAU_SEC = 0.05
-export const SPECTRUM_FALL_TAU_SEC = 1.0
+export const SPECTRUM_FALL_TAU_SEC = 0.5
 
-/** Smooth dB bins with fast rise (about 0.05 s) and slow fall (about 1 s), so bursts
+/** Smooth dB bins with fast rise (about 0.05 s) and slow fall (about 0.5 s), so bursts
  *  appear at once and fade smoothly. Copy new data when history is invalid. */
 export function smoothSpectrum(previous, next, dtSec, riseTauSec = SPECTRUM_RISE_TAU_SEC, fallTauSec = SPECTRUM_FALL_TAU_SEC) {
   const values = Array.from(next)
