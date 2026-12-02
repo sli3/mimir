@@ -39,7 +39,7 @@ describe('SpectrometerBar', () => {
       <SpectrometerBar spectrumUpdates={[second, first]} focusedFreq={98_000_000} />
     </StrictMode>)
     const points = ctx.quadraticCurveTo.mock.calls.map((args) => [...args])
-    const expectedDb = -80 + (1 - Math.exp(-1)) * 40
+    const expectedDb = -80 + (1 - Math.exp(-0.2 / 0.05)) * 40
     expect(points[150][1]).toBeCloseTo(162 - (expectedDb + 100) / 80 * 154)
     expect(points[150][1]).toBeGreaterThan(162 - 60 / 80 * 154)
     expect(points[150][1]).toBeLessThan(162 - 20 / 80 * 154)
@@ -48,6 +48,22 @@ describe('SpectrometerBar', () => {
     ctx.quadraticCurveTo.mockClear()
     fireEvent.click(canvas, { clientX: 150, clientY: 50 })
     expect(ctx.quadraticCurveTo.mock.calls).toEqual(points)
+  })
+
+  it('keeps the line near the previous high value 200 ms after a falling step', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    // Fixed end bins keep the axis at -100..-20 while the middle bin falls.
+    const first = { center_freq_hz: 98_000_000, psd_db: [-100, -40, -20], ts: 1000 }
+    const second = { ...first, psd_db: [-100, -80, -20], ts: 1200 }
+    const { rerender } = render(<SpectrometerBar spectrumUpdates={[first]} focusedFreq={98_000_000} />)
+    ctx.quadraticCurveTo.mockClear()
+    rerender(<SpectrometerBar spectrumUpdates={[second, first]} focusedFreq={98_000_000} />)
+    const expectedDb = -40 - (1 - Math.exp(-0.2 / 1.0)) * 40
+    const y = ctx.quadraticCurveTo.mock.calls[150][1]
+    expect(y).toBeCloseTo(162 - (expectedDb + 100) / 80 * 154)
+    expect(y).toBeGreaterThan(162 - 60 / 80 * 154)
+    expect(y).toBeLessThan(162 - 50 / 80 * 154)
   })
 
   it.each(['band', 'missing timestamp', 'non-finite timestamp', 'gap', 'length', 'non-positive time'])(
