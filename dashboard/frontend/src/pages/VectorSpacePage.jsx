@@ -11,6 +11,7 @@ import {
   countPointsByBand,
   getPointColour,
 } from '../utils/vectorColours.js'
+import { readThemeToken } from '../utils/themeColours.js'
 import './VectorSpacePage.css'
 
 function formatNumber(value) {
@@ -188,8 +189,20 @@ function EmptyState({ count }) {
   )
 }
 
-/** Render navigation, a title and the projection with a legend counting its loaded points. */
+/** Fallback canvas clear colour, used when the --bg theme token cannot be resolved. */
+const CANVAS_BG_FALLBACK = '#080F14'
+
+/**
+ * Render the projection and point-count legend on the shared theme background.
+ *
+ * The WebGL canvas is opaque (alpha: false), so a CSS background alone is
+ * hidden behind its clear colour. The --bg theme token is therefore resolved
+ * to a real colour string once and applied both as the renderer clear colour
+ * and as the canvas element's CSS background.
+ */
 export default function VectorSpacePage() {
+  const canvasBg = useMemo(() => readThemeToken('--bg', CANVAS_BG_FALLBACK), [])
+
   const [state, setState] = useState({
     status: 'loading',
     points: [],
@@ -197,11 +210,6 @@ export default function VectorSpacePage() {
     method: null,
     error: null,
   })
-
-  useEffect(() => {
-    document.body.classList.add('vector-space-page')
-    return () => document.body.classList.remove('vector-space-page')
-  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -260,7 +268,8 @@ export default function VectorSpacePage() {
         <Canvas
           camera={{ position: [18, 12, 18], fov: 50 }}
           gl={{ antialias: true, alpha: false }}
-          style={{ background: '#080F14' }}
+          onCreated={({ gl }) => gl.setClearColor(canvasBg)}
+          style={{ background: canvasBg }}
         >
           <Scene points={state.points} />
         </Canvas>

@@ -615,7 +615,8 @@ function ResultsView({ replayState, onBack }) {
  * picker (driven by useCaptures) and a results view (driven by useReplay),
  * switched locally by selectedFilename without a page reload.
  * Returning to the picker cancels any pending replay request first.
- * Shared navigation and the page title remain above both views.
+ * Shared navigation and the page title remain above both views; page styling
+ * is contained by the replay shell.
  *
  * Passive receive display only - no TX capability.
  */
@@ -623,11 +624,6 @@ export default function ReplayPage() {
   const { state: capturesState, refetch: refetchCaptures } = useCaptures()
   const { state: replayState, replay, cancel } = useReplay()
   const [selectedFilename, setSelectedFilename] = useState(null)
-
-  useEffect(() => {
-    document.body.classList.add('replay-page')
-    return () => document.body.classList.remove('replay-page')
-  }, [])
 
   useEffect(() => {
     if (selectedFilename) {

@@ -52,10 +52,11 @@ afterEach(() => {
 
 describe('LlmReasoningPanel', () => {
   describe('idle state', () => {
-    it('renders the trigger button with the expected label', () => {
+    it('renders the sentence-case trigger button with shared glass cockpit styling', () => {
       render(<LlmReasoningPanel {...makeProps()} />)
-      const button = screen.getByRole('button', { name: 'ANALYSE PATH WITH LLM' })
+      const button = screen.getByRole('button', { name: 'Analyse path with LLM' })
       expect(button).toBeInTheDocument()
+      expect(button).toHaveClass('gc-button')
       expect(button).not.toBeDisabled()
       expect(screen.getByTestId('radar-prediction-llm')).toBeInTheDocument()
     })
@@ -315,7 +316,7 @@ describe('LlmReasoningPanel', () => {
         screen.queryByText('Steady cruise on a stable heading')
       ).not.toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'ANALYSE PATH WITH LLM' })
+        screen.getByRole('button', { name: 'Analyse path with LLM' })
       ).not.toBeDisabled()
     })
 
@@ -369,7 +370,7 @@ describe('LlmReasoningPanel', () => {
         screen.queryByText('Steady cruise on a stable heading')
       ).not.toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'ANALYSE PATH WITH LLM' })
+        screen.getByRole('button', { name: 'Analyse path with LLM' })
       ).toBeInTheDocument()
     })
   })

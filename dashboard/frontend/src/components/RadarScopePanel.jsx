@@ -8,39 +8,46 @@ import { formatDeltaR } from '../utils/aircraftFormat.js'
 // at the point of use. See parseFrameTs.js for the full rationale.
 import { parseFrameTs } from '../utils/parseFrameTs.js'
 
-// Phase 49 tech-debt markers (recorded in AGENTS.md by the /finalise-build
-// run, NOT by this build):
-// TD-49-1 — Label overlap: callsign labels are placed at their projected
-//   coordinate with no collision-avoidance solver. Two close aircraft
-//   will overprint each other's labels, and the blip glow filter makes
-//   overlapping markers visually merge as well. Out of scope for Phase 49.
+// Nearby contact labels can overlap; the selected contact uses its existing
+// prediction box instead of a second plain label.
 
 const SCOPE_CX = 190
 const SCOPE_CY = 162.5
 const SCOPE_MAX_R = 150
 
-// Trail history. TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft
-// cutoff (useSocket.js:174) and the backend's AIRCRAFT_EXPIRY_SEC — both
+// The trail cap also supplies RadarPage's metadata.
+// TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft cutoff (useSocket.js:174) and the backend's AIRCRAFT_EXPIRY_SEC — both
 // are meant to represent "how long before we consider an aircraft's last
 // known position too old to trust", but are currently three independent
 // hardcoded literals with no shared source. Documented pre-existing
 // pattern; not something Phase 50 fixes.
-const TRAIL_MAX_POINTS = 8
+export const TRAIL_MAX_POINTS = 8
 const TRAIL_STALE_MS = 90000
 
 // Round to 2 decimal places so no float noise (e.g. 162.49999999999999)
 // ever reaches an SVG attribute.
 const r2 = (n) => Number(n.toFixed(2))
 
+/** Format rounded hundreds of feet with a leading minus, except at zero. */
+function formatContactAltitude(altitudeFt) {
+  if (!Number.isFinite(altitudeFt)) return '—'
+  const hundreds = Math.round(altitudeFt / 100)
+  return `${hundreds < 0 ? '-' : ''}${String(Math.abs(hundreds)).padStart(3, '0')}`
+}
+
 /**
- * PPI-style radar scope panel rendering decoded ADS-B aircraft as an SVG
- * polar plot. Passive receive display only.
+ * Glass cockpit SVG polar plot of decoded ADS-B aircraft. Finite tracks
+ * use clockwise arrows from north; absent tracks retain dot markers.
+ * Two-line labels show identity, altitude in hundreds of feet, vertical
+ * direction and speed. Negative altitudes keep a leading minus sign unless
+ * rounded to zero. Passive receive display only.
  *
  * Rendering boundary: projection.js produces renderer-agnostic scope
  * coordinates; this component maps them straight onto SVG primitives
  * inside a fixed 380x325 viewBox. preserveAspectRatio scales the scope
  * to whatever size the panel body ends up, so no runtime measurement,
- * ResizeObserver, or font metric is involved.
+ * ResizeObserver, or font metric is involved. CSS enlarges contact, ring
+ * and compass labels on narrow screens.
  *
  * Header: RadarPage owns the page-level header (title, contact count,
  * range readout) exclusively. This panel renders scope content only —
@@ -69,7 +76,7 @@ export default function RadarScopePanel({
   maxRangeNm = 40,
   selectedIcao = null,
   onSelectAircraft,
-  trailsRef: trailsRefProp = null,   // NEW: optional lifted ref (Phase 52)
+  trailsRef: trailsRefProp = null,   // Optional shared history owned by RadarPage.
 }) {
   const isAdsbFreq = isAdsbFrequency(focusedFreq)
 
@@ -85,8 +92,9 @@ export default function RadarScopePanel({
   const ownTrailsRef = useRef(new Map())
   const trailsRef = trailsRefProp ?? ownTrailsRef
 
-  // Static chrome: range rings, radial spokes, centre crosshair, compass
-  // labels. Never varies with range or traffic, so computed once.
+  // Four rings share the configured range; the centre ring and dot mark
+  // the receiver. Compass and lower-left range labels use theme fonts
+  // and responsive classes for narrow screens.
   const chrome = useMemo(() => {
     const rings = []
     for (let i = 1; i <= 4; i++) {
@@ -94,14 +102,29 @@ export default function RadarScopePanel({
       rings.push(
         <circle
           key={`ring-${i}`}
+          data-testid="radar-range-ring"
           cx={SCOPE_CX}
           cy={SCOPE_CY}
           r={r2(SCOPE_MAX_R * i / 4)}
-          stroke="var(--text-dim)"
+          stroke={outer ? 'var(--line-strong)' : 'var(--line)'}
           fill="none"
           strokeWidth={outer ? 1 : 0.6}
-          opacity={outer ? 0.75 : 0.4}
         />
+      )
+      // CSS enlarges range labels on narrow screens through this class.
+      rings.push(
+        <text
+          key={`ring-label-${i}`}
+          className="radar-ring-label"
+          x={r2(SCOPE_CX - SCOPE_MAX_R * i / 4 * 0.34)}
+          y={r2(SCOPE_CY + SCOPE_MAX_R * i / 4 * 0.94)}
+          textAnchor="end"
+          fontFamily="var(--font-mono)"
+          fontSize={6}
+          fill="var(--text-dim)"
+        >
+          {`${maxRangeNm * i / 4} NM`}
+        </text>
       )
     }
     const spokes = []
@@ -116,9 +139,9 @@ export default function RadarScopePanel({
           y1={SCOPE_CY}
           x2={r2(SCOPE_CX + Math.sin(t) * SCOPE_MAX_R)}
           y2={r2(SCOPE_CY - Math.cos(t) * SCOPE_MAX_R)}
-          stroke="var(--text-dim)"
+          stroke="var(--line)"
           strokeWidth={cardinal ? 0.7 : 0.4}
-          opacity={cardinal ? 0.5 : 0.22}
+          opacity={cardinal ? 0.6 : 0.2}
         />
       )
     }
@@ -126,21 +149,16 @@ export default function RadarScopePanel({
       <g data-testid="radar-chrome">
         {rings}
         {spokes}
-        {/* fill="none" is mandatory: SVG paths default to fill black. */}
-        <path
-          d={`M${SCOPE_CX - 6} ${SCOPE_CY} H${SCOPE_CX + 6} M${SCOPE_CX} ${SCOPE_CY - 6} V${SCOPE_CY + 6}`}
-          stroke="var(--neon-cyan)"
-          strokeWidth={0.9}
-          opacity={0.85}
-          fill="none"
-        />
-        <text x={SCOPE_CX} y={SCOPE_CY - SCOPE_MAX_R - 4} textAnchor="middle" fontFamily="var(--font-data)" fontSize={10} fill="var(--text-dim)">N</text>
-        <text x={SCOPE_CX + SCOPE_MAX_R + 8} y={SCOPE_CY + 3} textAnchor="middle" fontFamily="var(--font-data)" fontSize={10} fill="var(--text-dim)">E</text>
-        <text x={SCOPE_CX} y={SCOPE_CY + SCOPE_MAX_R + 11} textAnchor="middle" fontFamily="var(--font-data)" fontSize={10} fill="var(--text-dim)">S</text>
-        <text x={SCOPE_CX - SCOPE_MAX_R - 8} y={SCOPE_CY + 3} textAnchor="middle" fontFamily="var(--font-data)" fontSize={10} fill="var(--text-dim)">W</text>
+        <circle cx={SCOPE_CX} cy={SCOPE_CY} r={3.2} stroke="var(--text-dim)" strokeWidth={0.6} fill="none" />
+        <circle cx={SCOPE_CX} cy={SCOPE_CY} r={1.1} fill="var(--text)" />
+        {/* CSS enlarges all four compass labels on narrow screens. */}
+        <text className="radar-compass-label" x={SCOPE_CX} y={SCOPE_CY - SCOPE_MAX_R - 4} textAnchor="middle" fontFamily="var(--font-sans)" fontSize={7} fill="var(--accent)">N</text>
+        <text className="radar-compass-label" x={SCOPE_CX + SCOPE_MAX_R + 8} y={SCOPE_CY + 3} textAnchor="middle" fontFamily="var(--font-sans)" fontSize={7} fill="var(--text-dim)">E</text>
+        <text className="radar-compass-label" x={SCOPE_CX} y={SCOPE_CY + SCOPE_MAX_R + 11} textAnchor="middle" fontFamily="var(--font-sans)" fontSize={7} fill="var(--text-dim)">S</text>
+        <text className="radar-compass-label" x={SCOPE_CX - SCOPE_MAX_R - 8} y={SCOPE_CY + 3} textAnchor="middle" fontFamily="var(--font-sans)" fontSize={7} fill="var(--text-dim)">W</text>
       </g>
     )
-  }, [])
+  }, [maxRangeNm])
 
   // Filter, project, and trail-track aircraft. Guard BEFORE projecting so
   // no NaN coordinate can reach the SVG.
@@ -253,18 +271,13 @@ export default function RadarScopePanel({
   /* eslint-enable react-hooks/refs */
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+    <div className="radar-scope-panel">
       {!isAdsbFreq ? (
-        <div style={{
-          padding: '8px 10px',
-          fontFamily: 'var(--font-data)',
-          fontSize: 12,
-          color: 'var(--text-dim)',
-        }}>
+        <div className="radar-scope-not-tuned">
           Not tuned to ADS-B frequency
         </div>
       ) : (
-        <div style={{ position: 'relative', flex: 1, overflow: 'hidden' }}>
+        <div className="radar-scope-plot">
           <svg
             width="100%"
             height="100%"
@@ -309,7 +322,7 @@ export default function RadarScopePanel({
                       <polyline
                         points={[...ac.trailPoints, { x: ac.x, y: ac.y }].map((p) => `${p.x},${p.y}`).join(' ')}
                         fill="none"
-                        stroke="var(--neon-cyan)"
+                        stroke="var(--accent)"
                         strokeWidth={1.2}
                         opacity={0.4}
                       />
@@ -319,7 +332,7 @@ export default function RadarScopePanel({
                           cx={pt.x}
                           cy={pt.y}
                           r={r2(1.4 + (i / n) * 1.2)}
-                          fill="var(--neon-cyan)"
+                          fill="var(--accent)"
                           opacity={r2(0.15 + (i / n) * 0.55)}
                         />
                       ))}
@@ -419,8 +432,8 @@ export default function RadarScopePanel({
                           y={rectY}
                           width={boxWidth}
                           height={boxHeight}
-                          fill="var(--bg-header, #050C11)"
-                          stroke="var(--neon-amber)"
+                          fill="var(--surface-2)"
+                          stroke="var(--warn)"
                           strokeWidth={0.6}
                           opacity={0.92}
                         />
@@ -428,9 +441,9 @@ export default function RadarScopePanel({
                           x={boxX}
                           y={r2(rectY + (v ? 15 : 10))}
                           textAnchor={textAnchor}
-                          fontFamily="var(--font-data)"
+                          fontFamily="var(--font-sans)"
                           fontSize={9}
-                          fill="var(--neon-cyan)"
+                          fill="var(--accent)"
                         >
                           {label}
                         </text>
@@ -440,9 +453,9 @@ export default function RadarScopePanel({
                               x={boxX}
                               y={r2(rectY + 26)}
                               textAnchor={textAnchor}
-                              fontFamily="var(--font-data)"
+                              fontFamily="var(--font-mono)"
                               fontSize={9}
-                              fill="var(--text-primary)"
+                              fill="var(--text)"
                             >
                               {`θ ${formatDeltaR(v.thetaDegPerSec)}`}
                             </text>
@@ -450,9 +463,9 @@ export default function RadarScopePanel({
                               x={boxX}
                               y={r2(rectY + 37)}
                               textAnchor={textAnchor}
-                              fontFamily="var(--font-data)"
+                              fontFamily="var(--font-mono)"
                               fontSize={9}
-                              fill="var(--text-primary)"
+                              fill="var(--text)"
                             >
                               {`Δr ${v.deltaRNmPerSec.toFixed(2)}nm/s`}
                             </text>
@@ -542,7 +555,7 @@ export default function RadarScopePanel({
                       // occluded by the dashed stroke. Size and opacity
                       // increase along the direction of travel (nearest
                       // dim/small, furthest bright/large). Colour matches
-                      // the line (neon-amber). Every coordinate passes
+                      // the line (--warn). Every coordinate passes
                       // through r2() so no NaN or float noise can reach an
                       // SVG attribute.
                       <g data-testid="radar-prediction-ghosts" data-icao={ac.icao}>
@@ -552,7 +565,7 @@ export default function RadarScopePanel({
                           cx={r2(indicator.dot1.x)}
                           cy={r2(indicator.dot1.y)}
                           r={1.8}
-                          fill="var(--neon-amber)"
+                          fill="var(--warn)"
                           opacity={0.35}
                         />
                         <circle
@@ -561,7 +574,7 @@ export default function RadarScopePanel({
                           cx={r2(indicator.dot2.x)}
                           cy={r2(indicator.dot2.y)}
                           r={2.4}
-                          fill="var(--neon-amber)"
+                          fill="var(--warn)"
                           opacity={0.6}
                         />
                         <circle
@@ -570,7 +583,7 @@ export default function RadarScopePanel({
                           cx={r2(indicator.dot3.x)}
                           cy={r2(indicator.dot3.y)}
                           r={3.0}
-                          fill="var(--neon-amber)"
+                          fill="var(--warn)"
                           opacity={0.85}
                         />
                       </g>
@@ -583,7 +596,7 @@ export default function RadarScopePanel({
                             y1={r2(lineStart.y)}
                             x2={r2(lineEnd.x)}
                             y2={r2(lineEnd.y)}
-                            stroke="var(--neon-amber)"
+                            stroke="var(--warn)"
                             strokeWidth={1.2}
                             strokeDasharray="4 3"
                             opacity={0.7}
@@ -595,19 +608,26 @@ export default function RadarScopePanel({
                     )
                   })()}
 
-                  {/* Close contacts (inner 25% of range) get a larger blip. */}
-                  <circle
-                    cx={ac.x}
-                    cy={ac.y}
-                    r={ac.range_nm < maxRangeNm * 0.25 ? 3.1 : 2.2}
-                    fill="var(--neon-cyan)"
-                    filter="url(#mimir-radar-glow)"
-                  />
-                  {/* Selection ring (Phase 51). MUST render AFTER the
-                      main blip circle above: existing tests select the
-                      first circle inside a blip group and expect the
-                      main blip's coordinates. Amber is distinct from
-                      the cyan glow so the selection reads at a glance. */}
+                  {/* SVG y increases downwards: an up-pointing arrow rotates
+                      clockwise by track, matching the projected line's axes. */}
+                  {Number.isFinite(ac.track) ? (
+                    <polygon
+                      data-testid="radar-contact-arrow"
+                      points={`${ac.x},${r2(ac.y - 5)} ${r2(ac.x + 3)},${r2(ac.y + 4)} ${ac.x},${r2(ac.y + 2)} ${r2(ac.x - 3)},${r2(ac.y + 4)}`}
+                      transform={`rotate(${ac.track} ${ac.x} ${ac.y})`}
+                      fill="var(--accent)"
+                    />
+                  ) : (
+                    <circle
+                      data-testid="radar-contact-dot"
+                      cx={ac.x}
+                      cy={ac.y}
+                      r={ac.range_nm < maxRangeNm * 0.25 ? 3.1 : 2.2}
+                      fill="var(--accent)"
+                      filter="url(#mimir-radar-glow)"
+                    />
+                  )}
+                  {/* Draw the selection ring after either contact marker. */}
                   {ac.icao === selectedIcao && (
                     <circle
                       data-testid="radar-blip-highlight"
@@ -615,20 +635,38 @@ export default function RadarScopePanel({
                       cy={ac.y}
                       r={ac.range_nm < maxRangeNm * 0.25 ? 6 : 5}
                       fill="none"
-                      stroke="var(--neon-amber)"
+                      stroke="var(--warn)"
                       strokeWidth={1.2}
                     />
                   )}
+                  {/* Contact labels: the font sizes below are viewBox units and
+                      shrink with the scaled SVG, so RadarPage.css enlarges the
+                      label and hides the readout line on narrow screens through
+                      these class names to keep the callsign legible. */}
                   {ac.icao !== selectedIcao && (
-                    <text
-                      x={r2(ac.x + 7)}
-                      y={r2(ac.y + 3)}
-                      fontFamily="var(--font-data)"
-                      fontSize={10}
-                      fill="var(--neon-cyan)"
-                    >
-                      {ac.callsign || ac.icao}
-                    </text>
+                    <g>
+                      <text
+                        className="radar-contact-label"
+                        x={r2(ac.x + 7)}
+                        y={r2(ac.y - 1)}
+                        fontFamily="var(--font-sans)"
+                        fontSize={7.5}
+                        fill="var(--text)"
+                      >
+                        {ac.callsign || ac.icao}
+                      </text>
+                      <text
+                        className="radar-contact-readout"
+                        data-testid="radar-contact-readout"
+                        x={r2(ac.x + 7)}
+                        y={r2(ac.y + 7)}
+                        fontFamily="var(--font-mono)"
+                        fontSize={7}
+                        fill="var(--text-dim)"
+                      >
+                        {`${formatContactAltitude(ac.altitude_ft)}${Number.isFinite(ac.vertical_rate) && ac.vertical_rate !== 0 ? (ac.vertical_rate > 0 ? '↑' : '↓') : ''} ${Number.isFinite(ac.groundspeed) ? Math.round(ac.groundspeed) : '—'}`}
+                      </text>
+                    </g>
                   )}
                 </g>
               )

@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 
+// Stand-in WebGL renderer handed to Canvas onCreated, so tests can check the clear colour.
+const mockGl = vi.hoisted(() => ({ setClearColor: vi.fn() }))
+
 vi.mock('@react-three/fiber', () => ({
-  Canvas: () => <div data-testid="canvas" />,
+  Canvas: ({ style, onCreated }) => {
+    onCreated?.({ gl: mockGl })
+    return <div data-testid="canvas" style={style} />
+  },
 }))
 
 vi.mock('@react-three/drei', () => ({
@@ -88,12 +94,26 @@ describe('VectorSpacePage', () => {
     expect(screen.getByText(/projection failed/)).toBeInTheDocument()
   })
 
-  it('adds vector-space-page class to body and removes on unmount', () => {
+  it('paints the opaque canvas with the resolved theme background and adds no body class', () => {
     global.fetch = vi.fn(() => new Promise(() => {}))
+    mockGl.setClearColor.mockClear()
+    document.documentElement.style.setProperty('--bg', '#0c1218')
+    document.body.className = 'existing-theme'
     const { unmount } = render(<VectorSpacePage />)
-    expect(document.body.classList.contains('vector-space-page')).toBe(true)
+    expect(document.body.className).toBe('existing-theme')
+    expect(mockGl.setClearColor).toHaveBeenCalledWith('#0c1218')
+    expect(screen.getByTestId('canvas')).toHaveStyle({ background: '#0c1218' })
     unmount()
-    expect(document.body.classList.contains('vector-space-page')).toBe(false)
+    expect(document.body.className).toBe('existing-theme')
+    document.documentElement.style.removeProperty('--bg')
+  })
+
+  it('falls back to the dark default clear colour when the --bg token is unset', () => {
+    global.fetch = vi.fn(() => new Promise(() => {}))
+    mockGl.setClearColor.mockClear()
+    document.documentElement.style.removeProperty('--bg')
+    render(<VectorSpacePage />)
+    expect(mockGl.setClearColor).toHaveBeenCalledWith('#080F14')
   })
 
   it('shows populated band names and counts in colour-map order with OTHER last', async () => {

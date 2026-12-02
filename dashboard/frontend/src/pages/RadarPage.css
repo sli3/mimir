@@ -1,529 +1,390 @@
-/* Radar page: shared navigation, title, scope and prediction rows. */
-
+/* Glass cockpit radar layout. Component rules stay inside the radar shell. */
 .radar-shell {
-  width: 100vw;
+  width: 100%;
   height: 100vh;
-  display: grid;
-  grid-template-rows: auto auto 1fr auto;
-  grid-template-columns: 1fr;
-  background: var(--bg-root, #080F14);
-  color: var(--text-primary, #C8D8E0);
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  overflow: hidden;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
 }
 
-.radar-header {
-  grid-row: 2;
+.radar-shell .radar-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 20px;
-  background: var(--bg-header, #050C11);
-  border-bottom: 1px solid var(--border, #1A3040);
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
 }
 
-.radar-header-title {
+.radar-shell .radar-header-title {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2);
 }
 
-.radar-header-title h1 {
-  font-size: 18px;
-  font-weight: 400;
-  color: var(--neon-cyan, #00FFFF);
-  letter-spacing: 2px;
+.radar-shell .radar-header-title h1 {
   margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
 }
 
-.radar-header-subtitle {
-  font-size: 11px;
-  color: var(--text-dim, #4A7A90);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.radar-header-stats {
-  display: flex;
-  gap: 24px;
-}
-
-.radar-header-stat {
-  font-size: 16px;
-  color: var(--neon-cyan, #00FFFF);
-  letter-spacing: 1px;
-}
-
-.radar-header-stat-secondary {
+.radar-shell .radar-header-subtitle {
   color: var(--text-dim);
   font-size: var(--fs-label);
 }
 
-.radar-scope-container {
-  grid-row: 3;
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  /* Phase 51: scope on the left (~70%), aircraft detail panel on the
-     right (~30%). minmax(0, ...) stops grid items from blowing out the
-     track sizing on long callsigns; the scope's preserveAspectRatio
-     scaling depends on its track sizing correctly. */
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
-}
-
-/* --- AircraftDetailPanel (Phase 51) --- */
-
-.radar-detail-panel {
+.radar-shell .radar-header-stats {
   display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-  background: var(--bg-panel, #0A1520);
-  border-left: 1px solid var(--border, #1A3040);
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
-.radar-detail-list-header {
+.radar-shell .radar-header-stat {
+  min-width: 168px;
+  background: var(--surface-1);
+}
+
+.radar-shell .radar-scope-container {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
-  gap: 4px;
-  padding: 6px 10px;
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: var(--fs-label);
-  color: var(--text-dim, #4A7A90);
-  letter-spacing: 1px;
-  border-bottom: 1px solid var(--border, #1A3040);
+  grid-template-columns: minmax(0, 2.25fr) minmax(360px, 1fr);
+  align-items: stretch;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
 }
 
-.radar-detail-list {
+.radar-shell .radar-scope-panel {
+  display: flex;
   flex: 1;
-  overflow-y: auto;
+  flex-direction: column;
   min-height: 0;
 }
 
-.radar-detail-list-empty {
-  padding: 10px;
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 12px;
-  color: var(--text-dim, #4A7A90);
-}
-
-.radar-detail-row {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
-  gap: 4px;
-  padding: 4px 10px;
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 12px;
-  color: var(--text-primary, #C8D8E0);
-  border-bottom: 1px solid var(--border, #1A3040);
-  border-left: 2px solid transparent;
-  cursor: pointer;
-  white-space: nowrap;
+.radar-shell .radar-scope-plot {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  aspect-ratio: 3 / 2;
   overflow: hidden;
 }
 
-.radar-detail-row:hover {
-  background: rgba(0, 255, 255, 0.05);
-}
-
-.radar-detail-row-selected {
-  /* Amber accent matches the selection ring RadarScopePanel draws
-     around the same aircraft's blip. */
-  background: rgba(255, 204, 0, 0.08);
-  border-left: 2px solid var(--neon-amber, #FFCC00);
-}
-
-.radar-detail-pinned {
-  /* Fixed height per Phase 51 spec: the section must never resize
-     when a selection is made or cleared - content swap only. */
-  height: 180px;
-  flex-shrink: 0;
-  overflow: hidden;
-  padding: 10px;
-  border-top: 1px solid var(--border, #1A3040);
-  background: var(--bg-header, #050C11);
-}
-
-.radar-detail-pinned-placeholder {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 12px;
-  color: var(--text-dim, #4A7A90);
-  padding: 0 12px;
-}
-
-.radar-detail-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 12px;
-  height: 100%;
-}
-
-.radar-detail-column {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.radar-detail-field {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.radar-detail-label {
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: var(--fs-label);
-  color: var(--text-dim, #4A7A90);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.radar-detail-value {
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 13px;
-  color: var(--text-bright, #aaddff);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* --- PathPredictionPanel (Phase 52) --- */
-
-.radar-prediction-panel {
-  grid-row: 4;
-  /* Fixed height per Phase 52 spec: the strip must never resize
-     between its states. Phase 55 raised the height 70px -> 400px so the
-     LLM reasoning output reads as a primary readout rather than a
-     footnote. Phase 58-FIX-2 reduced it to 300px per Prin's live
-     feedback that 400px read as too large once the glyph moved into
-     the main column and the anomaly sidebar was added — the fixed-
-     height rule itself is unchanged: content swap only, never a
-     resize. */
-  height: 300px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  /* Phase 58-FIX-4 (Fix 3): the panel was a 2-column grid (main left,
-     anomaly strip right). Live testing showed the anomaly sidebar read
-     as a disconnected box floating in empty space, because the main
-     column's content (glyph + verdict) rarely fills the full 300px row
-     height, leaving a large dead gap beside the sidebar. The panel is
-     now a single-column flex container so content stacks vertically:
-     in state 3 the anomaly strip sits beside the glyph inside
-     .radar-prediction-glyph-row, with the LLM verdict full-width
-     underneath; in state 2 the strip is a sibling block below the
-     gathering text. align-items defaults to stretch (cross axis =
-     width), so .radar-prediction-main fills the panel width. */
-  padding: 0 16px;
-  background: var(--bg-header, #050C11);
-  border-top: 1px solid var(--border, #1A3040);
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 13px;
-  color: var(--text-primary, #C8D8E0);
-  overflow: hidden;
-}
-
-.radar-prediction-main {
-  /* Main (left) column: prediction glyph on top, LLM reasoning
-     underneath. flex-column so the glyph sits above the verdict/notes
-     stack as one coherent block; the anomaly strip fills the right
-     column as a sibling, not a row. */
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 8px 0;
-  gap: 8px;
-}
-
-.radar-prediction-glyph-row {
-  /* Phase 58-FIX-4 (Fix 3): holds <PredictionGlyph> and the anomaly
-     strip side-by-side in state 3. align-items: flex-start lets the
-     strip hug its own content height (it also carries align-self:
-     flex-start from its own rule) rather than stretching to the
-     glyph's tall SVG box. The LLM verdict sits full-width underneath
-     this row, still inside .radar-prediction-main. */
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.radar-anomaly-strip {
-  /* Phase 58-FIX-3: floating box, not a sidebar. Previously this tried
-     to read as a vertical strip aligned with the detail panel's grid
-     columns above it — but that panel lives in a different CSS grid
-     entirely (the page-level scope-container grid, not this panel's
-     own grid), so there was nothing for it to actually align with.
-     Making it a self-contained bordered box removes that dependency.
-     align-self: flex-start stops the panel's `align-items: stretch`
-     from inflating this box to the full 300px row height — the box
-     hugs its own content (a few short flag lines) instead. */
-  align-self: flex-start;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 10px 12px;
-  margin: 8px 8px 8px 0;
-  border: 1px solid var(--border, #1A3040);
-  border-radius: 2px;
-  background: var(--bg-panel, #0A1520);
-  overflow: hidden;
-}
-
-.anomaly-flag {
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.anomaly-flag-emergency {
-  color: var(--neon-red, #FF3344);
-  font-weight: 600;
-  text-shadow: 0 0 5px var(--neon-red, #FF3344);
-}
-
-.anomaly-flag-warn {
-  color: var(--neon-amber, #FFCC00);
-}
-
-.anomaly-strip-clear {
-  color: var(--text-dim, #4A7A90);
-  font-size: var(--fs-label);
-  letter-spacing: 1px;
-}
-
-.radar-prediction-placeholder,
-.radar-prediction-gathering {
-  /* Phase 58-FIX-4 (Fix 3): was `grid-column: 1 / -1` under the old
-     2-column grid parent. The parent is now a single-column flex
-     container, so grid-column is a no-op; width: 100% is the explicit
-     flex-column equivalent (redundant with the default align-items:
-     stretch, but kept for clarity). */
+.radar-shell .radar-scope-plot > svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  /* Phase 58-FIX-4 (padding follow-up): `.radar-prediction-panel` is a
-     flex COLUMN whose default justify-content is flex-start, so a
-     single child (this placeholder, in states 1/2) was pinned flush to
-     the panel's TOP border regardless of padding — padding is
-     horizontal-only spacing, not a fix for a structural top-alignment
-     issue. height: 100% lets this element fill the panel's available
-     vertical space so its own align-items/justify-content: center
-     actually has room to centre within, matching the pattern already
-     used by .radar-detail-pinned-placeholder above. */
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 12px;
-  color: var(--text-dim, #4A7A90);
-  letter-spacing: 1px;
-  padding: 0 12px;
 }
 
-/* --- LlmReasoningPanel (Phase 53; restyled Phase 55; reflowed 58-FIX) --- */
-/* All colours reuse the existing cyberpunk custom properties; no new hardcoded
-   palette entries. Everything fits inside the panel's fixed 400px row
-   (raised from 70px in Phase 55). Phase 58-FIX moved the prediction
-   glyph OUT of this component into the main column as a sibling, so
-   the result state is now a left-aligned stack: verdict at 22px,
-   confidence at 13px, and notes at 16px line-clamped to 6 lines. */
+.radar-shell .radar-scope-not-tuned,
+.radar-shell .radar-detail-list-empty {
+  padding: var(--space-4);
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
 
-.radar-prediction-llm {
-  min-width: 0;
-  height: 100%;
+.radar-shell .radar-detail-panel {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  overflow: hidden;
-  text-align: left;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
 }
 
-.radar-prediction-llm-idle {
-  display: flex;
-  /* Phase 58-FIX-4 (Fix 1): flush-left so the "ANALYSE PATH WITH LLM"
-     button reads glyph -> button left-to-right, matching the left-
-     aligned verdict text below it. Was flex-end (flush right). */
-  justify-content: flex-start;
-  align-items: center;
+.radar-shell .radar-detail-list-card { flex: 1; }
+.radar-shell .radar-detail-pinned-card { flex-shrink: 0; }
+
+/* A matching grid keeps numeric columns aligned with their unit headers. */
+.radar-shell .radar-detail-list-header,
+.radar-shell .radar-detail-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.15fr) minmax(0, .8fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-label);
 }
 
-.radar-prediction-llm-idle-button {
-  background: transparent;
-  border: 1px solid var(--neon-cyan, #00FFFF);
-  color: var(--neon-cyan, #00FFFF);
-  font-family: var(--font-data, 'Share Tech Mono', 'Courier New', monospace);
-  font-size: 11px;
-  letter-spacing: 1px;
-  padding: 4px 10px;
+.radar-shell .radar-detail-list-header {
+  color: var(--text-dim);
+  border-top: 1px solid var(--line);
+}
+
+.radar-shell .radar-detail-list-header > :not(:first-child),
+.radar-shell .radar-detail-row > :not(:first-child) { text-align: right; }
+
+.radar-shell .radar-detail-list {
+  flex: 1;
+  min-height: 100px;
+  max-height: 360px;
+}
+
+.radar-shell .radar-detail-row {
+  position: relative;
   cursor: pointer;
-  white-space: nowrap;
 }
 
-.radar-prediction-llm-idle-button:hover {
-  background: rgba(0, 255, 255, 0.08);
-}
-
-.radar-prediction-llm-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+.radar-shell .radar-detail-row > span {
   min-width: 0;
-  overflow: hidden;
-}
-
-.radar-prediction-llm-loading-message {
-  color: var(--text-dim, #4A7A90);
-  font-size: 11px;
-  letter-spacing: 1px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.radar-prediction-llm-idle-button:disabled {
-  border-color: var(--text-dim, #4A7A90);
-  color: var(--text-dim, #4A7A90);
-  cursor: default;
+.radar-shell .radar-detail-row:hover { background: var(--surface-2); }
+
+.radar-shell .radar-detail-row-selected {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-1));
 }
 
-.radar-prediction-llm-result {
+.radar-shell .radar-detail-row-selected::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.radar-shell .radar-detail-row:focus-visible,
+.radar-shell [data-testid='radar-blip']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.radar-shell .radar-detail-pinned { min-height: 280px; }
+
+.radar-shell .radar-detail-pinned-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
+
+.radar-shell .radar-detail-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.radar-shell .radar-detail-identity > div { min-width: 0; }
+.radar-shell .radar-detail-callsign { font-size: 28px; overflow-wrap: anywhere; }
+.radar-shell .radar-detail-icao { color: var(--text-dim); font-size: var(--fs-label); }
+.radar-shell .radar-detail-squawk { text-align: right; }
+
+.radar-shell .radar-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.radar-shell .radar-detail-field {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
-  overflow: hidden;
-  /* Phase 58-FIX-2: internal padding so verdict/confidence/notes don't
-     sit flush against the panel's edges, per Prin's live feedback. */
-  padding: 6px 8px;
+  gap: var(--space-1);
 }
 
-.radar-prediction-llm-verdict {
-  /* Amber matches the prediction panel's accent (selection ring,
-     ghost line). Phase 55: 12px -> 22px. Phase 58-FIX-2: 22px -> 18px
-     to fit the panel's reduced 300px height. Still the largest type
-     on the strip. Wraps rather than ellipsing - truncating the
-     headline would reproduce the exact crop bug Phase 55 fixed in the
-     notes line below. */
-  color: var(--neon-amber, #FFCC00);
-  font-size: 18px;
-  line-height: 1.3;
-  white-space: normal;
-  overflow: hidden;
+.radar-shell .radar-detail-grid > .radar-detail-field {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
 }
 
-.radar-prediction-llm-confidence {
-  /* Phase 55: 9px -> 13px. */
-  font-size: 13px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+.radar-shell .radar-detail-grid > .radar-detail-field:nth-child(even) {
+  border-left: 1px solid var(--line);
 }
 
-.radar-prediction-llm-confidence-high {
-  color: var(--neon-cyan, #00FFFF);
+.radar-shell .radar-detail-field-wide { grid-column: 1 / -1; }
+.radar-shell .radar-detail-label,
+.radar-shell .radar-detail-unit {
+  font-family: var(--font-sans);
+  font-size: var(--fs-label);
+  font-weight: 400;
+  color: var(--text-dim);
 }
 
-.radar-prediction-llm-confidence-medium {
-  color: var(--neon-amber, #FFCC00);
+.radar-shell .radar-detail-value { font-size: 18px; overflow-wrap: anywhere; }
+
+/* Prediction summary and reasoning share a row, then stack on narrow screens. */
+.radar-shell .radar-prediction-card {
+  margin: var(--space-4) var(--space-6) var(--space-6);
 }
 
-.radar-prediction-llm-confidence-low {
-  color: var(--neon-red, #FF3344);
+.radar-shell .radar-prediction-panel {
+  min-height: 144px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
-.radar-prediction-llm-notes {
-  /* Phase 55: 10px -> 16px, and the line clamp raised 3 -> 6. Phase
-     58-FIX-2: 16px -> 13px to fit the panel's reduced 300px height.
-     overflow-wrap guards the case of a single unbroken token longer
-     than the column. */
-  color: var(--text-dim, #4A7A90);
-  font-size: 13px;
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: break-word;
-  white-space: normal;
+.radar-shell .radar-prediction-main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  min-width: 0;
 }
 
-/* --- PredictionGlyph (Phase 55) --- */
+.radar-shell .radar-prediction-glyph-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
 
-.prediction-glyph {
+.radar-shell .radar-prediction-glyph-holder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+
+.radar-shell .prediction-glyph {
   display: block;
   width: 100%;
-  /* Kept tight so the glyph does not fight the result text for
-     vertical space inside the fixed-height strip. */
-  max-width: 200px;
-  /* Phase 58-FIX-4 (Fix 2): NEGATIVE margin pulls the LLM verdict
-     panel upward, closing the empty vertical gap that the glyph's
-     90-unit-tall viewBox leaves around the dot row (the dots sit at
-     y=45 of 90, so ~45 units of empty SVG sit above and below them
-     at rest or small rotation). -28px is a starting point in the
-     -20px to -30px range; live-tune if the verdict crowds the dots. */
-  margin-bottom: -28px;
-  /* Phase 58-FIX-4 (Fix 2): let the rotated dot row paint outside its
-     own box at large bearing rates. The viewBox is deliberately 90
-     units tall so the +/-45 deg clamp never clips the dot-row endpoints
-     (y ~= 2.6..87.4); without overflow: visible the negative margin
-     above could clip the upper endpoint on a steep positive turn. */
   overflow: visible;
-  /* Top-left of the main column. Phase 58-FIX moved this glyph out of
-     LlmReasoningPanel into .radar-prediction-main (a flex COLUMN), so
-     the flex shorthand must not pin a height basis on the main axis:
-     `flex: 0 0 auto` lets the SVG take its natural height (90px from
-     the 200x90 viewBox) and leaves the rest of the column for the
-     reasoning stack. The previous `flex: 0 0 200px` was sized for the
-     old row-layout parent and would have claimed a 200px tall slot
-     here. */
-  align-self: flex-start;
-  flex: 0 0 auto;
 }
 
-.prediction-glyph-pulse {
-  /* CSS-only pulse, Approach A: translate a small inner marker circle
-     along the dot path from the leftmost solid dot (translateX 0) to
-     the rightmost ghost dot (translateX 120 units - the dots sit at
-     x=40..160 inside a viewBox whose units map 1:1 to px here). The
-     marker lives inside the rotated group, so the pulse follows the
-     projected direction. No JS timers involved. */
-  animation: prediction-pulse 2.4s linear infinite;
+.radar-shell .radar-prediction-summary { min-width: 0; }
+.radar-shell .radar-prediction-callsign { font-size: var(--fs-body); overflow-wrap: anywhere; }
+
+.radar-shell .radar-anomaly-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
 }
 
-@keyframes prediction-pulse {
-  from {
-    transform: translateX(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(120px);
-    opacity: 0.2;
-  }
+.radar-shell .anomaly-flag,
+.radar-shell .anomaly-strip-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: calc(var(--radius) * 2);
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+}
+
+.radar-shell .anomaly-flag-warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+
+.radar-shell .anomaly-flag-emergency {
+  color: var(--alert);
+  border-color: color-mix(in srgb, var(--alert) 35%, transparent);
+  background: color-mix(in srgb, var(--alert) 8%, transparent);
+}
+
+.radar-shell .anomaly-strip-clear {
+  order: -1;
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.radar-shell .anomaly-strip-clear::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.radar-shell .radar-prediction-placeholder,
+.radar-shell .radar-prediction-gathering {
+  display: flex;
+  align-items: center;
+  min-height: 100px;
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
+
+.radar-shell .radar-prediction-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-left: var(--space-6);
+  border-left: 1px solid var(--line);
+}
+
+.radar-shell .radar-prediction-llm,
+.radar-shell .radar-prediction-llm-result,
+.radar-shell .radar-prediction-llm-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.radar-shell .radar-prediction-llm-verdict { font-size: var(--fs-body); }
+.radar-shell .radar-prediction-llm-notes { line-height: 1.6; overflow-wrap: anywhere; }
+.radar-shell .radar-prediction-llm-confidence,
+.radar-shell .radar-prediction-llm-loading-message { font-size: var(--fs-label); color: var(--text-dim); }
+.radar-shell .radar-prediction-llm-confidence-high { color: var(--ok); }
+.radar-shell .radar-prediction-llm-confidence-medium { color: var(--warn); }
+.radar-shell .radar-prediction-llm-confidence-low,
+.radar-shell .radar-prediction-llm-error { color: var(--alert); }
+
+/* The pulse follows the glyph's rotated group; reduced motion keeps it static. */
+.radar-shell .prediction-glyph-pulse { animation: radar-prediction-pulse 2.4s linear infinite; }
+
+@keyframes radar-prediction-pulse {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(120px); opacity: .2; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .prediction-glyph-pulse {
-    /* Render the glyph statically when the operator prefers reduced
-       motion: the dots and connector still convey the projection. */
-    animation: none;
+  .radar-shell .prediction-glyph-pulse { animation: none; }
+}
+
+@media (max-width: 900px) {
+  .radar-shell .radar-header { padding: var(--space-3); }
+  .radar-shell .radar-scope-container {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 var(--space-3);
+  }
+  .radar-shell .radar-prediction-card { margin: var(--space-4) var(--space-3); }
+  .radar-shell .radar-prediction-main { grid-template-columns: minmax(0, 1fr); }
+  .radar-shell .radar-prediction-reasoning {
+    padding: var(--space-4) 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
 }
 
-.radar-prediction-llm-error {
-  color: var(--neon-red, #FF3344);
-  font-size: 11px;
-  letter-spacing: 1px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Scope contact, ring and compass labels are sized in viewBox units, so they
+   shrink with the scaled SVG. On narrow screens enlarge them (CSS font-size
+   overrides the fontSize attribute), and on phones drop the contact readout
+   line so the callsign stays legible. Ring and compass labels stay visible. */
+@media (max-width: 640px) {
+  .radar-shell .radar-contact-label { font-size: 9px; }
+  .radar-shell .radar-contact-readout { font-size: 8.5px; }
+  .radar-shell .radar-ring-label,
+  .radar-shell .radar-compass-label { font-size: 9px; }
+}
+
+@media (max-width: 480px) {
+  .radar-shell .radar-contact-label { font-size: 11px; }
+  .radar-shell .radar-contact-readout { display: none; }
+  .radar-shell .radar-ring-label,
+  .radar-shell .radar-compass-label { font-size: 11px; }
+  .radar-shell .radar-header-stats { width: 100%; }
+  .radar-shell .radar-header-stat { flex: 1; min-width: 0; }
+  .radar-shell .radar-scope-plot { min-height: 280px; }
+  .radar-shell .radar-prediction-glyph-row { gap: var(--space-3); }
+  .radar-shell .radar-prediction-glyph-holder { flex-basis: 56px; width: 56px; height: 56px; }
 }

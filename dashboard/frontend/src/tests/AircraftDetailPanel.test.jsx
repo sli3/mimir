@@ -51,7 +51,7 @@ describe('AircraftDetailPanel', () => {
     render(<AircraftDetailPanel selectedIcao="ABC123" adsbAircraft={{
       ABC123: makeAircraft({ bearing_deg: 360, range_nm: 12.3 }),
     }} />)
-    expect(within(screen.getByTestId('radar-detail-pinned')).getByText('000° / 12.3nm')).toBeInTheDocument()
+    expect(within(screen.getByTestId('radar-detail-pinned')).getByText('000° 12.3')).toBeInTheDocument()
   })
 
   it.each([
@@ -61,7 +61,7 @@ describe('AircraftDetailPanel', () => {
     render(<AircraftDetailPanel selectedIcao="ABC123" adsbAircraft={{
       ABC123: makeAircraft(missing),
     }} />)
-    const label = within(screen.getByTestId('radar-detail-pinned')).getByText('Bearing / Range')
+    const label = within(screen.getByTestId('radar-detail-pinned')).getByText('Bearing and range')
     expect(label.parentElement.querySelector('.radar-detail-value')).toHaveTextContent(/^—$/)
   })
 
@@ -143,7 +143,7 @@ describe('AircraftDetailPanel', () => {
     expect(rows[0].textContent).not.toContain('kt')
   })
 
-  it('renders populated row fields with units', () => {
+  it('renders populated row numbers with units in the headers', () => {
     const adsbAircraft = { ABC123: makeAircraft() }
     const { container } = render(
       <AircraftDetailPanel adsbAircraft={adsbAircraft} maxRangeNm={40} />
@@ -152,7 +152,11 @@ describe('AircraftDetailPanel', () => {
     expect(row.textContent).toContain('QFA1')
     expect(row.textContent).toContain('500')
     expect(row.textContent).toContain('270°')
-    expect(row.textContent).toContain('450kt')
+    expect(within(row).getByText('450')).toBeInTheDocument()
+    expect(row.textContent).not.toContain('kt')
+    for (const header of ['Callsign', 'Altitude ft', 'Track', 'Speed kt']) {
+      expect(screen.getByText(header)).toBeInTheDocument()
+    }
   })
 
   it('fires onSelectAircraft with the correct icao when a row is clicked', () => {
@@ -191,7 +195,7 @@ describe('AircraftDetailPanel', () => {
       .not.toContain('radar-detail-row-selected')
   })
 
-  it('shows the fixed-height placeholder in the pinned section with no selection', () => {
+  it('shows the pinned placeholder without a badge when there is no selection', () => {
     render(
       <AircraftDetailPanel
         adsbAircraft={{ ABC123: makeAircraft() }}
@@ -202,7 +206,8 @@ describe('AircraftDetailPanel', () => {
     const pinned = screen.getByTestId('radar-detail-pinned')
     expect(pinned).toBeInTheDocument()
     expect(screen.getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
-    // No detail grid when nothing is selected.
+    // Identity and pin badge appear only for a selected aircraft.
+    expect(screen.queryByText('Pinned')).toBeNull()
     expect(screen.queryByText('Squawk')).toBeNull()
   })
 
@@ -215,6 +220,7 @@ describe('AircraftDetailPanel', () => {
       />
     )
     expect(screen.getByText('Select an aircraft on the scope or in the list')).toBeInTheDocument()
+    expect(screen.queryByText('Pinned')).toBeNull()
   })
 
   it('shows the full detail grid when a matching aircraft is selected', () => {
@@ -228,24 +234,25 @@ describe('AircraftDetailPanel', () => {
         selectedIcao="ABC123"
       />
     )
-    // Static identity column (labels are unique to the pinned grid;
-    // values also appear in the list row, so scope those lookups).
+    // Identity and numeric tiles belong to the pinned card; scope values
+    // that also appear in the contact list.
     const pinned = within(screen.getByTestId('radar-detail-pinned'))
-    expect(pinned.getByText('Callsign')).toBeInTheDocument()
+    expect(screen.getByText('Pinned')).toBeInTheDocument()
     expect(pinned.getByText('ICAO')).toBeInTheDocument()
     expect(pinned.getByText('Squawk')).toBeInTheDocument()
     expect(pinned.getByText('QFA1')).toBeInTheDocument()
     expect(pinned.getByText('ABC123')).toBeInTheDocument()
     expect(pinned.getByText('2000')).toBeInTheDocument()
-    // Dynamic per-frame column.
-    expect(pinned.getByText('Altitude (ft)')).toBeInTheDocument()
+    // Measurement labels carry separate dim units.
+    expect(pinned.getByText('Altitude')).toBeInTheDocument()
     expect(pinned.getByText('Track')).toBeInTheDocument()
     expect(pinned.getByText('Groundspeed')).toBeInTheDocument()
     expect(pinned.getByText('Vertical rate')).toBeInTheDocument()
     expect(pinned.getByText('500')).toBeInTheDocument()
     expect(pinned.getByText('270°')).toBeInTheDocument()
-    expect(pinned.getByText('450kt')).toBeInTheDocument()
-    expect(pinned.getByText('Climbing')).toBeInTheDocument()
+    expect(pinned.getByText('450')).toBeInTheDocument()
+    expect(pinned.getByText((text) => text === (1200).toLocaleString())).toBeInTheDocument()
+    expect(pinned.getByText('ft/min')).toBeInTheDocument()
     expect(screen.queryByText('Select an aircraft on the scope or in the list')).toBeNull()
   })
 
@@ -320,8 +327,8 @@ describe('AircraftDetailPanel', () => {
       />
     )
     const pinned = within(screen.getByTestId('radar-detail-pinned'))
-    expect(pinned.getByText('Bearing / Range')).toBeInTheDocument()
-    expect(pinned.getByText('045° / 10.0nm')).toBeInTheDocument()
+    expect(pinned.getByText('Bearing and range')).toBeInTheDocument()
+    expect(pinned.getByText('045° 10.0')).toBeInTheDocument()
   })
 
   it('zero-pads a single-digit bearing to three characters (Phase 55)', () => {
@@ -334,7 +341,7 @@ describe('AircraftDetailPanel', () => {
       />
     )
     const pinned = within(screen.getByTestId('radar-detail-pinned'))
-    expect(pinned.getByText('005° / 10.0nm')).toBeInTheDocument()
+    expect(pinned.getByText('005° 10.0')).toBeInTheDocument()
   })
 
   it('renders the em-dash for bearing/range when bearing_deg is null (Phase 55)', () => {
@@ -347,10 +354,10 @@ describe('AircraftDetailPanel', () => {
       />
     )
     const pinned = within(screen.getByTestId('radar-detail-pinned'))
-    const field = pinned.getByText('Bearing / Range').closest('.radar-detail-field')
+    const field = pinned.getByText('Bearing and range').closest('.radar-detail-field')
     expect(within(field).getByText('—')).toBeInTheDocument()
-    // The whole field is the placeholder - no partial "° / nm" suffix.
-    expect(field.textContent).not.toContain('nm')
+    // The whole field is the placeholder with no partial bearing or NM unit.
+    expect(field.textContent).not.toContain('NM')
   })
 
   it('renders the em-dash for bearing/range when range_nm is null (Phase 55)', () => {
@@ -363,7 +370,7 @@ describe('AircraftDetailPanel', () => {
       />
     )
     const pinned = within(screen.getByTestId('radar-detail-pinned'))
-    const field = pinned.getByText('Bearing / Range').closest('.radar-detail-field')
+    const field = pinned.getByText('Bearing and range').closest('.radar-detail-field')
     expect(within(field).getByText('—')).toBeInTheDocument()
     expect(field.textContent).not.toContain('°')
   })

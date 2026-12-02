@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 /**
- * LLM Reasoning column for the /radar Path & Trajectory Prediction
- * panel (Phase 53).
+ * Glass cockpit reasoning column with a manual Analyse path with LLM button.
+ * Request states and selection/unmount guards belong to this component.
  *
  * This component owns ALL request state for the manual LLM trajectory
  * analysis. It is only ever mounted by PathPredictionPanel in State 3
@@ -283,10 +283,10 @@ export default function LlmReasoningPanel({
         <div className="radar-prediction-llm-idle">
           <button
             type="button"
-            className="radar-prediction-llm-idle-button"
+            className="gc-button radar-prediction-llm-idle-button"
             onClick={handleClick}
           >
-            ANALYSE PATH WITH LLM
+            Analyse path with LLM
           </button>
         </div>
       )}
@@ -294,10 +294,10 @@ export default function LlmReasoningPanel({
         <div className="radar-prediction-llm-loading">
           <button
             type="button"
-            className="radar-prediction-llm-idle-button"
+            className="gc-button radar-prediction-llm-idle-button"
             disabled
           >
-            ANALYSE PATH WITH LLM
+            Analyse path with LLM
           </button>
           <span className="radar-prediction-llm-loading-message">
             {loadingMessage}

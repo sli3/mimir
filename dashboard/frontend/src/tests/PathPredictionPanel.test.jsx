@@ -143,10 +143,9 @@ describe('PathPredictionPanel', () => {
       expect(screen.queryByTestId('radar-prediction-physics')).toBeNull()
     })
 
-    it('renders the LlmReasoningPanel child and PredictionGlyph sibling in the main column', () => {
-      // Phase 58-FIX: the prediction glyph is now a SIBLING of the
-      // LlmReasoningPanel inside the main column (top-left of the
-      // panel), no longer nested inside the LLM result block.
+    it('renders the circular glyph summary beside the labelled reasoning column', () => {
+      // The summary and labelled reasoning column are separate children
+      // of the main layout; the glyph stays outside the LLM state machine.
       render(
         <PathPredictionPanel
           adsbAircraft={{ ABC123: makeAc() }}
@@ -163,21 +162,19 @@ describe('PathPredictionPanel', () => {
       const llm = screen.getByTestId('radar-prediction-llm')
       expect(llm).toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'ANALYSE PATH WITH LLM' })
+        screen.getByRole('button', { name: 'Analyse path with LLM' })
       ).toBeInTheDocument()
-      // Prediction glyph renders as a SIBLING of the LLM panel (top of
-      // the main column), not nested inside it.
+      expect(screen.getByRole('heading', { name: 'Reasoning' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'QFA1' })).toBeInTheDocument()
+      // The circular holder leaves the glyph independent of the LLM lifecycle.
       const glyph = screen.getByTestId('prediction-glyph')
-      expect(glyph).toBeInTheDocument()
+      expect(glyph.parentElement).toHaveClass('radar-prediction-glyph-holder')
       expect(llm.contains(glyph)).toBe(false)
     })
 
     it('wraps the glyph and anomaly strip together in a glyph-row inside the main column (Phase 58-FIX-4)', () => {
-      // Phase 58-FIX-4 (Fix 3): in state 3 the anomaly strip is no
-      // longer a sibling of .radar-prediction-main — it moves INSIDE,
-      // beside the prediction glyph in a new .radar-prediction-glyph-
-      // row wrapper. The LLM verdict sits full-width underneath, still
-      // inside .radar-prediction-main but outside the glyph-row.
+      // In the physics state, the summary contains the glyph and chips.
+      // The reasoning column is beside that summary at wide widths.
       const { container } = render(
         <PathPredictionPanel
           adsbAircraft={{ ABC123: makeAc() }}
@@ -196,9 +193,7 @@ describe('PathPredictionPanel', () => {
       const stripInRow = glyphRow.querySelector('[data-testid="radar-anomaly-strip"]')
       expect(glyphInRow).not.toBeNull()
       expect(stripInRow).not.toBeNull()
-      // The glyph-row is a child of .radar-prediction-main, and the LLM
-      // panel is a sibling of the glyph-row inside main (not nested in
-      // the glyph-row).
+      // Reasoning is inside main but outside the glyph/identity summary.
       const main = container.querySelector('.radar-prediction-main')
       expect(main.contains(glyphRow)).toBe(true)
       const llm = container.querySelector('[data-testid="radar-prediction-llm"]')
@@ -267,7 +262,7 @@ describe('PathPredictionPanel', () => {
     })
     it('emergency squawk flag renders during history gathering', () => {
       renderPanel({ squawk: '7700' })
-      expect(screen.getByTestId('anomaly-flag-squawk')).toHaveTextContent('7700')
+      expect(screen.getByTestId('anomaly-flag-squawk')).toHaveTextContent('Emergency squawk 7700')
     })
     it('emergency squawk flag does not render for a non-emergency squawk', () => {
       renderPanel({ squawk: '1200' }, twoFixes)
@@ -279,7 +274,7 @@ describe('PathPredictionPanel', () => {
     })
     it('rapid altitude flag renders during history gathering', () => {
       renderPanel({ vertical_rate: 4000 })
-      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveTextContent('CLIMB')
+      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveTextContent('Rapid climb 4000 ft/min')
     })
     it('rapid altitude flag does not render at exactly 3000 ft/min', () => {
       renderPanel({ vertical_rate: 3000 })
@@ -294,7 +289,7 @@ describe('PathPredictionPanel', () => {
         { bearing_deg: 40, range_nm: 15, ts: 0 },
         { bearing_deg: 90, range_nm: 10, ts: 10000 },
       ])
-      expect(screen.getByTestId('anomaly-flag-turn')).toBeInTheDocument()
+      expect(screen.getByTestId('anomaly-flag-turn')).toHaveTextContent('High turn rate 5.0°/s')
     })
     it('high turn rate flag does not render at exactly 3.0 deg/s', () => {
       renderPanel({}, [
@@ -310,15 +305,45 @@ describe('PathPredictionPanel', () => {
     it('all three anomaly flags can render simultaneously', () => {
       renderPanel({ squawk: '7700', vertical_rate: -4000 }, twoFixes)
       expect(screen.getByTestId('anomaly-flag-squawk')).toBeInTheDocument()
-      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveTextContent('DESCENT')
+      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveTextContent('Rapid descent 4000 ft/min')
       expect(screen.getByTestId('anomaly-flag-turn')).toBeInTheDocument()
     })
-    it('clear state renders the no-anomalies message', () => {
+    it.each(['7500', '7600', '7700'])('renders an alert chip for emergency squawk %s', (squawk) => {
+      renderPanel({ squawk })
+      expect(screen.getByTestId('anomaly-flag-squawk')).toHaveTextContent(`Emergency squawk ${squawk}`)
+      expect(screen.getByTestId('anomaly-flag-squawk')).toHaveClass('anomaly-flag-emergency')
+      expect(screen.queryByTestId('anomaly-strip-clear')).toBeNull()
+    })
+    it('renders a warning chip for rapid descent during gathering', () => {
+      renderPanel({ vertical_rate: -4000 })
+      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveTextContent('Rapid descent 4000 ft/min')
+      expect(screen.getByTestId('anomaly-flag-altitude')).toHaveClass('anomaly-flag-warn')
+    })
+    it('keeps a descent of exactly 3000 ft/min below the rapid-change threshold', () => {
+      renderPanel({ vertical_rate: -3000 })
+      expect(screen.queryByTestId('anomaly-flag-altitude')).toBeNull()
+      expect(screen.getByTestId('anomaly-strip-clear')).toHaveTextContent('No anomalies')
+    })
+    it('does not confuse a high range rate with a high bearing rate', () => {
+      // Range changes rapidly while bearing stays fixed; only BEARING
+      // rate in °/s may activate the high-turn-rate chip.
+      renderPanel({}, [
+        { bearing_deg: 40, range_nm: 5, ts: 0 },
+        { bearing_deg: 40, range_nm: 35, ts: 1000 },
+      ])
+      expect(screen.queryByTestId('anomaly-flag-turn')).toBeNull()
+      expect(screen.getByTestId('anomaly-strip-clear')).toHaveTextContent('No anomalies')
+    })
+    it('clear state renders the no-anomalies message and neutral chips', () => {
       renderPanel({}, [
         { bearing_deg: 40, range_nm: 10, ts: 0 },
         { bearing_deg: 70, range_nm: 10, ts: 10000 },
       ])
-      expect(screen.getByTestId('anomaly-strip-clear')).toHaveTextContent('NO ANOMALIES')
+      expect(screen.getByTestId('anomaly-strip-clear')).toHaveTextContent('No anomalies')
+      for (const label of ['Emergency squawk', 'Rapid climb', 'Rapid descent', 'High turn rate']) {
+        expect(screen.getByText(label)).toHaveClass('anomaly-flag')
+        expect(screen.getByText(label)).not.toHaveClass('anomaly-flag-warn', 'anomaly-flag-emergency')
+      }
     })
   })
 })

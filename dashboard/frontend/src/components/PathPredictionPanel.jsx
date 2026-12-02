@@ -19,55 +19,22 @@ const RAPID_ALTITUDE_CHANGE_FT_PER_MIN = 3000
 const HIGH_TURN_RATE_DEG_PER_SEC = 3.0
 
 /**
- * Path & Trajectory Prediction strip for the /radar page (Phase 52;
- * LLM column wired in Phase 53; restructured Phase 58-FIX-4).
+ * Render the selected aircraft's prediction summary and anomaly chips.
+ * No selection leaves an empty placeholder; a missing current position keeps
+ * its message. Fewer than two fixes shows gathering text and vector-independent
+ * flags. With a vector, a circular glyph and identity sit beside the manual
+ * LLM reasoning column, stacking at narrow widths.
  *
- * Sits below the radar-scope-container as a fixed-height strip. The
- * panel is a single-column flex container (Phase 58-FIX-4 replaced the
- * old 2-column grid, whose right-hand anomaly sidebar read as a
- * disconnected floating box). In state 3 the prediction glyph and the
- * anomaly flag strip sit side-by-side inside .radar-prediction-glyph-
- * row, with the Phase 53 LlmReasoningPanel (a manual "ANALYSE PATH WITH
- * LLM" button that POSTs the physics facts to /api/radar/reason and
- * renders the verdict) full-width underneath. In state 2 the anomaly
- * strip is a sibling block below the gathering text. PathPredictionPanel
- * itself still makes NO network, socket, or inference call of any kind
- * — all request state lives inside the child component.
+ * Read-only consumer of RadarScopePanel's shared trail Map. Prediction maths,
+ * anomaly thresholds and the LLM payload stay shared with their existing
+ * contracts. thetaDegPerSec is BEARING rate in °/s; deltaRNmPerSec is RANGE
+ * rate in nm/s. Only the bearing rate drives the high-turn-rate flag.
+ * Passive receive display only; requests belong to LlmReasoningPanel.
  *
- * The θ/Δr physics readout that previously lived here as a third
- * on-screen copy was removed in Phase 58-FIX: that data now lives in
- * the floating scope box on the selected aircraft's blip, so rendering
- * it a third time here was redundant.
- *
- * Three render states, mirroring the AircraftDetailPanel pattern:
- *   1. No selection (or the selected ICAO is gone): an empty placeholder.
- *      A selection failing the valid-contact rule retains its current-position
- *      message instead.
- *   2. Selection but fewer than 2 trail fixes — "gathering" text, with
- *      the anomaly strip as a sibling below .radar-prediction-main.
- *   3. Selection with 2+ trail fixes — prediction glyph + anomaly strip
- *      inside .radar-prediction-glyph-row, plus LlmReasoningPanel full-
- *      width underneath (the anomaly strip renders in states 2 and 3;
- *      only its position in the tree differs between them).
- *
- * Passive receive display only — no TX capability, no inference calls
- * from this component (the LLM column is a separate child).
- *
- * @param {Object} adsbAircraft - Map of ICAO address -> aircraft state
- * @param {string|null} selectedIcao - Currently selected ICAO address
- * @param {Object} trailsRef - Read-only access to the shared
- *   Map<icao, trail[]> owned by RadarPage and solely written by RadarScopePanel.
- *   Its deliberate render-time read has a local react-hooks/refs exemption.
- * @param {number} maxRangeNm - Maximum displayed range, in nautical
- *   miles. Only used for the "has a current position" guard, mirroring
- *   the valid-contact rule the scope and detail panel apply.
- *
- * Child components:
- *   LlmReasoningPanel — receives icao/callsign/squawk, the per-frame
- *   ADS-B fields (altitude_ft, track, groundspeed, vertical_rate), the
- *   current bearing_deg/range_nm, the derived motion vector, the 45 s
- *   projected position, and the trail length. Owns the entire fetch
- *   lifecycle (idle/loading/result/error) for the LLM column.
+ * @param {Object} adsbAircraft - Map of ICAO address to aircraft state
+ * @param {string|null} selectedIcao - Currently selected ICAO
+ * @param {Object} trailsRef - Read-only shared Map of trail fixes
+ * @param {number} maxRangeNm - Range used by the valid-position guard
  */
 export default function PathPredictionPanel({
   adsbAircraft = {},
@@ -143,25 +110,30 @@ export default function PathPredictionPanel({
     prediction?.vector
     && Math.abs(prediction.vector.thetaDegPerSec) > HIGH_TURN_RATE_DEG_PER_SEC,
   )
+  // Neutral chips name inactive rules without changing the active flag logic.
   const anomalyStrip = (
     <div className="radar-anomaly-strip" data-testid="radar-anomaly-strip">
       {isEmergencySquawk && (
         <div data-testid="anomaly-flag-squawk" className="anomaly-flag anomaly-flag-emergency">
-          ⚠ EMERGENCY SQUAWK {selected.squawk}
+          Emergency squawk {selected.squawk}
         </div>
       )}
       {isRapidAltitude && (
         <div data-testid="anomaly-flag-altitude" className="anomaly-flag anomaly-flag-warn">
-          ▲ RAPID ALTITUDE {selected.vertical_rate > 0 ? 'CLIMB' : 'DESCENT'} {Math.abs(selected.vertical_rate)} ft/min
+          Rapid {selected.vertical_rate > 0 ? 'climb' : 'descent'} {Math.abs(selected.vertical_rate)} ft/min
         </div>
       )}
       {isHighTurnRate && (
         <div data-testid="anomaly-flag-turn" className="anomaly-flag anomaly-flag-warn">
-          ↻ HIGH TURN RATE {Math.abs(prediction.vector.thetaDegPerSec).toFixed(1)}°/s
+          High turn rate {Math.abs(prediction.vector.thetaDegPerSec).toFixed(1)}°/s
         </div>
       )}
+      {!isEmergencySquawk && <span className="anomaly-flag">Emergency squawk</span>}
+      {(!isRapidAltitude || selected.vertical_rate < 0) && <span className="anomaly-flag">Rapid climb</span>}
+      {(!isRapidAltitude || selected.vertical_rate > 0) && <span className="anomaly-flag">Rapid descent</span>}
+      {!isHighTurnRate && <span className="anomaly-flag">High turn rate</span>}
       {!isEmergencySquawk && !isRapidAltitude && !isHighTurnRate && (
-        <div data-testid="anomaly-strip-clear" className="anomaly-strip-clear">NO ANOMALIES</div>
+        <div data-testid="anomaly-strip-clear" className="anomaly-strip-clear">No anomalies</div>
       )}
     </div>
   )
@@ -188,33 +160,37 @@ export default function PathPredictionPanel({
     )
   }
 
-  // State 3: prediction glyph + anomaly strip sit side-by-side inside
-  // .radar-prediction-glyph-row (Phase 58-FIX-4), with LlmReasoningPanel
-  // full-width underneath in the same .radar-prediction-main column.
-  // The standalone θ/Δr physics readout that used to live here was
-  // removed in Phase 58-FIX — its data is in the floating scope box on
-  // the selected aircraft's blip, so a third copy here was redundant.
+  // State 3: glyph, callsign and chips form the summary; reasoning sits
+  // beside it on wide screens and below it on narrow screens.
   return (
     <div className="radar-prediction-panel">
       <div className="radar-prediction-main">
         <div className="radar-prediction-glyph-row">
-          <PredictionGlyph vector={prediction.vector} />
-          {anomalyStrip}
+          <div className="radar-prediction-glyph-holder">
+            <PredictionGlyph vector={prediction.vector} />
+          </div>
+          <div className="radar-prediction-summary">
+            <h3 className="radar-prediction-callsign">{selected.callsign || selected.icao}</h3>
+            {anomalyStrip}
+          </div>
         </div>
-        <LlmReasoningPanel
-          icao={selectedIcao}
-          callsign={selected.callsign ?? null}
-          squawk={selected.squawk ?? null}
-          altitude_ft={selected.altitude_ft ?? null}
-          track={selected.track ?? null}
-          groundspeed={selected.groundspeed ?? null}
-          vertical_rate={selected.vertical_rate ?? null}
-          bearing_deg={selected.bearing_deg}
-          range_nm={selected.range_nm}
-          vector={prediction.vector}
-          projected={prediction.projected}
-          trailLength={prediction.history?.length ?? 0}
-        />
+        <div className="radar-prediction-reasoning">
+          <h3 className="radar-detail-label">Reasoning</h3>
+          <LlmReasoningPanel
+            icao={selectedIcao}
+            callsign={selected.callsign ?? null}
+            squawk={selected.squawk ?? null}
+            altitude_ft={selected.altitude_ft ?? null}
+            track={selected.track ?? null}
+            groundspeed={selected.groundspeed ?? null}
+            vertical_rate={selected.vertical_rate ?? null}
+            bearing_deg={selected.bearing_deg}
+            range_nm={selected.range_nm}
+            vector={prediction.vector}
+            projected={prediction.projected}
+            trailLength={prediction.history?.length ?? 0}
+          />
+        </div>
       </div>
     </div>
   )

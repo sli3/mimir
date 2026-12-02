@@ -141,6 +141,16 @@ describe('ReplayPage replay hardening', () => {
     document.body.className = ''
   })
 
+  it('keeps replay styling on its shell without adding a body class', async () => {
+    global.fetch = mockFetchCaptures()
+    document.body.className = 'existing-theme'
+    const { unmount } = render(<ReplayPage />)
+    await screen.findByTestId('captures-empty')
+    expect(document.body.className).toBe('existing-theme')
+    unmount()
+    expect(document.body.className).toBe('existing-theme')
+  })
+
   it.each(['fetch', 'body'])('BACK aborts a pending %s and ignores its late result', async (phase) => {
     let finishReplay
     let replaySignal

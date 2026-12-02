@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useSocket } from '../hooks/useSocket.js'
 import HeaderBar from '../components/HeaderBar.jsx'
-import RadarScopePanel from '../components/RadarScopePanel.jsx'
+import RadarScopePanel, { TRAIL_MAX_POINTS } from '../components/RadarScopePanel.jsx'
 import AircraftDetailPanel from '../components/AircraftDetailPanel.jsx'
 import PathPredictionPanel from '../components/PathPredictionPanel.jsx'
 import { hasPosition, isValidContact, isAdsbFrequency } from '../components/radar/projection.js'
+import { PREDICTION_HORIZON_SEC } from '../utils/pathPrediction.js'
 import './RadarPage.css'
 
 // Sole source of truth for max displayed range. Passed down to
@@ -13,25 +14,11 @@ import './RadarPage.css'
 const MAX_RANGE_NM = 40
 
 /**
- * Standalone /radar page (UI-OVERHAUL Change 7a).
- *
- * Hosts the existing RadarScopePanel on its own full-viewport page,
- * mirroring how /vectordb hosts VectorSpacePage. The Flask backend
- * serves index.html at /radar; main.jsx passes window.location.pathname
- * to AppRouter.jsx, which mounts this page for /radar instead of the main
- * dashboard App.
- *
- * Shared navigation sits above this page's title, contact count,
- * range readout and secondary count of aircraft heard without a position.
- * RadarScopePanel no longer renders its own
- * internal header (Phase 50 dedup fix, was TD-49-6: two independent
- * computations of the same contact count could silently disagree).
- * Both this page's contactCount and RadarScopePanel's contacts filter
- * now call the same isValidContact() function from projection.js, so
- * there is exactly one place the "valid, in-range contact" rule lives.
- * The shared isAdsbFrequency() gate keeps both counts at zero off frequency.
- *
- * Passive receive display only — no TX capability.
+ * Render the glass cockpit radar page with scope, contact and prediction cards.
+ * Owns selection and shared trail history. Both stat tiles use the scope's
+ * frequency gate; contact filtering stays shared through isValidContact().
+ * Card metadata reads the actual trail limit and prediction horizon.
+ * Passive receive display only.
  */
 export default function RadarPage() {
   const socket = useSocket({ skipInitialRetune: true })
@@ -62,11 +49,6 @@ export default function RadarPage() {
   // useSocket default of 98 MHz, which is only correct for the main dashboard).
   const effectiveFocusedFreq = systemStats?.active_frequency_hz ?? null
 
-  useEffect(() => {
-    document.body.classList.add('radar-page')
-    return () => document.body.classList.remove('radar-page')
-  }, [])
-
   // Header contact count uses the scope's shared contact rule. Both header
   // counts use its frequency gate so retained data is not counted off frequency.
   const contactCount = useMemo(() => (
@@ -87,31 +69,37 @@ export default function RadarPage() {
       <HeaderBar current="radar" />
       <header className="radar-header">
         <div className="radar-header-title">
-          <h1>RADAR SCOPE</h1>
+          <h1>Radar</h1>
           <span className="radar-header-subtitle">
-            Passive ADS-B PPI display // 1090.000 MHz
+            ADS-B at 1090 MHz, north up
           </span>
         </div>
         <div className="radar-header-stats">
-          <span className="radar-header-stat">
-            {contactCount} CONTACTS · {MAX_RANGE_NM}NM
-          </span>
-          {heardNoPosition > 0 && (
-            <span className="radar-header-stat radar-header-stat-secondary">
-              {heardNoPosition} HEARD · NO POSITION
-            </span>
-          )}
+          <div className="gc-stat-tile radar-header-stat">
+            <span className="gc-stat-value num">{contactCount}</span>
+            <span className="gc-label">Contacts within {MAX_RANGE_NM} NM</span>
+          </div>
+          <div className="gc-stat-tile radar-header-stat radar-header-stat-secondary">
+            <span className="gc-stat-value num">{heardNoPosition}</span>
+            <span className="gc-label">Heard, no position</span>
+          </div>
         </div>
       </header>
       <div className="radar-scope-container">
-        <RadarScopePanel
-          adsbAircraft={adsbAircraft}
-          focusedFreq={effectiveFocusedFreq}
-          maxRangeNm={MAX_RANGE_NM}
-          selectedIcao={selectedIcao}
-          onSelectAircraft={handleSelectAircraft}
-          trailsRef={trailsRef}
-        />
+        <section className="gc-card radar-scope-card">
+          <div className="gc-card-header">
+            <h2 className="gc-card-title">Scope</h2>
+            <span className="gc-meta">Rings every {MAX_RANGE_NM / 4} NM · Trail {TRAIL_MAX_POINTS} fixes</span>
+          </div>
+          <RadarScopePanel
+            adsbAircraft={adsbAircraft}
+            focusedFreq={effectiveFocusedFreq}
+            maxRangeNm={MAX_RANGE_NM}
+            selectedIcao={selectedIcao}
+            onSelectAircraft={handleSelectAircraft}
+            trailsRef={trailsRef}
+          />
+        </section>
         <AircraftDetailPanel
           adsbAircraft={adsbAircraft}
           maxRangeNm={MAX_RANGE_NM}
@@ -119,12 +107,18 @@ export default function RadarPage() {
           onSelectAircraft={handleSelectAircraft}
         />
       </div>
-      <PathPredictionPanel
-        adsbAircraft={adsbAircraft}
-        selectedIcao={selectedIcao}
-        trailsRef={trailsRef}
-        maxRangeNm={MAX_RANGE_NM}
-      />
+      <section className="gc-card radar-prediction-card">
+        <div className="gc-card-header">
+          <h2 className="gc-card-title">Prediction</h2>
+          <span className="gc-meta">Next {PREDICTION_HORIZON_SEC} s</span>
+        </div>
+        <PathPredictionPanel
+          adsbAircraft={adsbAircraft}
+          selectedIcao={selectedIcao}
+          trailsRef={trailsRef}
+          maxRangeNm={MAX_RANGE_NM}
+        />
+      </section>
     </div>
   )
 }

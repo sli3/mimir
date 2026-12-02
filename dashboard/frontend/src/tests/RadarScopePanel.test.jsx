@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 
 import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency, hasPosition } from '../components/radar/projection.js'
 import RadarScopePanel from '../components/RadarScopePanel.jsx'
@@ -97,6 +97,91 @@ describe('projection', () => {
 })
 
 describe('RadarScopePanel', () => {
+  it.each([0, 90])('rotates an up-pointing arrow clockwise for track %s', (track) => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} adsbAircraft={{
+      ABC123: { icao: 'ABC123', bearing_deg: 90, range_nm: 10, track },
+    }} />)
+    const arrow = screen.getByTestId('radar-contact-arrow')
+    const position = projectToScope(90, 10, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+    expect(arrow).toHaveAttribute('transform', `rotate(${track} ${r2(position.x)} ${r2(position.y)})`)
+    // The unrotated tip is above the contact; positive SVG rotation
+    // sends north to east for a track of 90 degrees, with no sign flip.
+    const tip = arrow.getAttribute('points').split(' ')[0].split(',').map(Number)
+    expect(tip).toEqual([r2(position.x), r2(position.y - 5)])
+    expect(screen.queryByTestId('radar-contact-dot')).toBeNull()
+    expect(arrow).toHaveAttribute('fill', 'var(--accent)')
+  })
+
+  it.each([null, undefined, NaN, Infinity, -Infinity])('keeps a dot for non-finite track %s', (track) => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} adsbAircraft={{
+      ABC123: { icao: 'ABC123', bearing_deg: 0, range_nm: 10, track },
+    }} />)
+    expect(screen.getByTestId('radar-contact-dot')).toHaveAttribute('cx', String(SCOPE_CX))
+    expect(screen.queryByTestId('radar-contact-arrow')).toBeNull()
+  })
+
+  it.each([
+    [2500, 800, 105.4, '025↑ 105'],
+    [8353, -1280, 283.8, '084↓ 284'],
+    [0, 0, 0, '000 0'],
+    [-490, 0, 100, '-005 100'],
+    [-40, 0, 100, '000 100'],
+    [null, null, undefined, '— —'],
+    [NaN, undefined, Infinity, '— —'],
+  ])('formats the second contact line for altitude %s, vertical rate %s and speed %s', (altitude_ft, vertical_rate, groundspeed, expected) => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} adsbAircraft={{
+      ABC123: { icao: 'ABC123', callsign: 'QFA1', bearing_deg: 45, range_nm: 10, altitude_ft, vertical_rate, groundspeed },
+    }} />)
+    const blip = screen.getByTestId('radar-blip')
+    expect(within(blip).getByText('QFA1')).toHaveAttribute('font-family', 'var(--font-sans)')
+    expect(within(blip).getByTestId('radar-contact-readout')).toHaveTextContent(expected)
+    expect(within(blip).getByTestId('radar-contact-readout')).toHaveAttribute('font-family', 'var(--font-mono)')
+  })
+
+  it('tags contact labels with the classes RadarPage.css resizes on narrow screens', () => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} adsbAircraft={{
+      ABC123: { icao: 'ABC123', callsign: 'QFA1', bearing_deg: 45, range_nm: 10, track: 90 },
+    }} />)
+    const blip = screen.getByTestId('radar-blip')
+    const label = within(blip).getByText('QFA1')
+    const readout = within(blip).getByTestId('radar-contact-readout')
+    expect(label).toHaveClass('radar-contact-label')
+    expect(label).toHaveAttribute('font-size', '7.5')
+    expect(readout).toHaveClass('radar-contact-readout')
+    expect(readout).toHaveAttribute('font-size', '7')
+  })
+
+  it('tags all ring and compass labels with the classes RadarPage.css resizes on narrow screens', () => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} />)
+    const chrome = screen.getByTestId('radar-chrome')
+    for (const distance of [10, 20, 30, 40]) {
+      expect(within(chrome).getByText(`${distance} NM`)).toHaveClass('radar-ring-label')
+    }
+    for (const direction of ['N', 'E', 'S', 'W']) {
+      expect(within(chrome).getByText(direction)).toHaveClass('radar-compass-label')
+    }
+  })
+
+  it('shows labelled range rings and an accent north without a crosshair', () => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} />)
+    const chrome = screen.getByTestId('radar-chrome')
+    for (const distance of [10, 20, 30, 40]) {
+      expect(within(chrome).getByText(`${distance} NM`)).toBeInTheDocument()
+    }
+    expect(within(chrome).getByText('N')).toHaveAttribute('fill', 'var(--accent)')
+    expect(chrome.querySelector('path')).toBeNull()
+  })
+
+  it('uses only the prediction box label for the selected aircraft', () => {
+    render(<RadarScopePanel focusedFreq={TUNED_FREQ} selectedIcao="ABC123" adsbAircraft={{
+      ABC123: { icao: 'ABC123', callsign: 'QFA1', bearing_deg: 45, range_nm: 10, track: 90 },
+    }} />)
+    expect(screen.getAllByText('QFA1')).toHaveLength(1)
+    expect(within(screen.getByTestId('radar-prediction-box')).getByText('QFA1')).toBeInTheDocument()
+    expect(screen.queryByTestId('radar-contact-readout')).toBeNull()
+    expect(screen.getByTestId('radar-blip-highlight')).toBeInTheDocument()
+  })
+
   it('exposes named, focusable blip buttons and selected state', () => {
     render(<RadarScopePanel focusedFreq={TUNED_FREQ} selectedIcao="ABC123" adsbAircraft={{
       ABC123: { icao: 'ABC123', callsign: 'TEST1', bearing_deg: 45, range_nm: 10 },
@@ -206,15 +291,12 @@ describe('RadarScopePanel', () => {
   })
 
   it('test_renders_four_range_rings', () => {
-    // Strategy: the static chrome (rings, spokes, crosshair, compass
-    // labels) is wrapped in a single <g data-testid="radar-chrome">.
-    // The four range rings are the only <circle> elements inside it —
-    // blip circles live in separate data-testid="radar-blip" groups —
-    // so counting chrome circles is an exact ring count.
+    // The receiver adds a centre ring and dot; count the four labelled
+    // range rings independently from that centre marker.
     const { container } = render(
       <RadarScopePanel adsbAircraft={{}} focusedFreq={TUNED_FREQ} />
     )
-    const rings = container.querySelectorAll('[data-testid="radar-chrome"] circle')
+    const rings = container.querySelectorAll('[data-testid="radar-range-ring"]')
     expect(rings.length).toBe(4)
   })
 
@@ -498,7 +580,7 @@ describe('RadarScopePanel', () => {
       }).not.toThrow()
     })
 
-    it('renders the amber highlight ring on the selected blip only', () => {
+    it('renders the warning-colour highlight ring on the selected blip only', () => {
       const { container } = render(
         <RadarScopePanel
           adsbAircraft={twoAircraft}
@@ -514,9 +596,9 @@ describe('RadarScopePanel', () => {
       const otherGroup = container.querySelector('[data-testid="radar-blip"][data-icao="DEF456"]')
       expect(selectedGroup.querySelector('[data-testid="radar-blip-highlight"]')).not.toBeNull()
       expect(otherGroup.querySelector('[data-testid="radar-blip-highlight"]')).toBeNull()
-      // Amber stroke, no fill, larger radius than the main blip.
+      // The warning token distinguishes the ring from the accent contact.
       const ring = rings[0]
-      expect(ring.getAttribute('stroke')).toBe('var(--neon-amber)')
+      expect(ring.getAttribute('stroke')).toBe('var(--warn)')
       expect(ring.getAttribute('fill')).toBe('none')
       const mainBlip = selectedGroup.querySelector('circle[filter="url(#mimir-radar-glow)"]')
       expect(Number(ring.getAttribute('r'))).toBeGreaterThan(Number(mainBlip.getAttribute('r')))
@@ -650,7 +732,10 @@ describe('RadarScopePanel', () => {
       expect(box).toHaveTextContent('VOZ123')
       expect(box).toHaveTextContent('θ')
       expect(box).toHaveTextContent('Δr')
-      expect(container.querySelector('[data-testid="radar-blip"][data-icao="DEF456"] > text')).not.toBeNull()
+      // The non-selected callsign is nested in the two-line label group.
+      const unselected = screen.getByRole('button', { name: 'QLK456' })
+      expect(within(unselected).getByText('QLK456', { selector: 'text' })).toBeVisible()
+      expect(within(unselected).queryByTestId('radar-prediction-box')).toBeNull()
     })
 
     it('test_box_uses_2dp_for_delta_r', () => {
@@ -731,7 +816,9 @@ describe('RadarScopePanel', () => {
 
     it('test_non_selected_aircraft_unchanged', () => {
       const { container } = render(<RadarScopePanel adsbAircraft={aircraft} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" />)
-      expect(container.querySelector('[data-testid="radar-blip"][data-icao="DEF456"] > text')).not.toBeNull()
+      // Assert the visible callsign independently of its label-group nesting.
+      const unselected = screen.getByRole('button', { name: 'QLK456' })
+      expect(within(unselected).getByText('QLK456', { selector: 'text' })).toBeVisible()
       expect(container.querySelector('[data-testid="radar-blip"][data-icao="DEF456"] [data-testid="radar-prediction-box"]')).toBeNull()
     })
 
