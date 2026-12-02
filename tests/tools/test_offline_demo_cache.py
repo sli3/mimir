@@ -1,13 +1,14 @@
 """
-tests/tools/test_generate_demo_cache.py — Tests for generate_demo_cache.py
+tests/tools/test_offline_demo_cache.py — Tests for offline demo-cache
 
-The generate_demo_cache tool reads SigMF files, fingerprints each chunk,
+The offline demo-cache tool reads SigMF files, fingerprints each chunk,
 queries ChromaDB, and calls the LLM classifier to build a JSON cache. These
 tests verify the CLI shape, dry-run behaviour, cache output format, and
 error handling using real SigMF files built in tmp_path. The LLM is mocked
 so no network calls are made.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -24,7 +25,15 @@ from core.pipeline.features import fingerprint_spectrum
 from core.pipeline.replay import MAX_SEQUENCE_ENTRIES
 from dashboard.shared_state import BAND_PROFILES
 from llm.classifier import ClassificationResult
-from tools.generate_demo_cache import _parse_args, main
+from tools.offline.cli import main
+from tools.offline.demo_cache import add_arguments, run
+
+
+def _parse_args() -> argparse.Namespace:
+    """Parse offline subcommand flags using the shared argument definitions."""
+    parser = argparse.ArgumentParser()
+    add_arguments(parser)
+    return parser.parse_args()
 
 
 _FREQ_HZ = 98_000_000
@@ -33,13 +42,13 @@ _SAMPLE_RATE_HZ = 2_000_000
 
 @pytest.fixture(autouse=True)
 def mock_config(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Keep every CLI test independent of the real configuration file."""
+    """Keep offline demo-cache tests independent of the real configuration."""
     loader = MagicMock(return_value=SimpleNamespace(
         llm_url="configured-endpoint",
         llm_cooldown_sec=17.0,
         llm_connect_timeout_sec=3.0,
     ))
-    monkeypatch.setattr("tools.generate_demo_cache.load_config", loader)
+    monkeypatch.setattr("tools.offline.demo_cache.load_config", loader)
     monkeypatch.delenv("MIMIR_LLM_URL", raising=False)
     return loader
 
@@ -51,15 +60,15 @@ def test_classifier_uses_configured_settings(
     mock_config: MagicMock,
     override: str | None,
 ) -> None:
-    """Use config timeouts and the configured URL or environment override."""
+    """Offline demo-cache uses config timeouts and honours the URL override."""
     meta_path = tmp_path / "input.sigmf-meta"
     meta_path.touch()
     classifier = MagicMock()
-    monkeypatch.setattr("tools.generate_demo_cache.SignalClassifier", classifier)
-    monkeypatch.setattr("tools.generate_demo_cache.SpectrumEmbedder", MagicMock())
-    monkeypatch.setattr("tools.generate_demo_cache.AcmaReference", MagicMock())
+    monkeypatch.setattr("tools.offline.demo_cache.SignalClassifier", classifier)
+    monkeypatch.setattr("tools.offline.demo_cache.SpectrumEmbedder", MagicMock())
+    monkeypatch.setattr("tools.offline.demo_cache.AcmaReference", MagicMock())
     monkeypatch.setattr(
-        "tools.generate_demo_cache._build_cache", MagicMock(return_value=0)
+        "tools.offline.demo_cache._build_cache", MagicMock(return_value=0)
     )
     monkeypatch.delenv("MIMIR_LLM_URL", raising=False)
     if override is not None:
@@ -85,12 +94,12 @@ def test_config_error_exits_cleanly(
     capsys: pytest.CaptureFixture[str],
     mock_config: MagicMock,
 ) -> None:
-    """Configuration errors print a clear message and exit without traceback."""
+    """Offline demo-cache reports configuration errors and returns 1."""
     meta_path = tmp_path / "input.sigmf-meta"
     meta_path.touch()
     mock_config.side_effect = ConfigError("invalid scanner settings")
     classifier = MagicMock()
-    monkeypatch.setattr("tools.generate_demo_cache.SignalClassifier", classifier)
+    monkeypatch.setattr("tools.offline.demo_cache.SignalClassifier", classifier)
 
     exit_code = _run_main(monkeypatch, [
         "--files", str(meta_path), "--cache", str(tmp_path / "cache.json"),
@@ -166,8 +175,10 @@ def _build_recording(tmp_path: Path, chunks: int = 2) -> Path:
     )
 
 
-def _patch_classifier(monkeypatch, result: ClassificationResult):
-    """Replace SignalClassifier in the tool with one returning a fixed result."""
+def _patch_classifier(
+    monkeypatch: pytest.MonkeyPatch, result: ClassificationResult,
+) -> list[dict]:
+    """Replace the offline classifier with one returning a fixed result."""
     calls = []
 
     class FakeClassifier:
@@ -185,36 +196,43 @@ def _patch_classifier(monkeypatch, result: ClassificationResult):
             })
             return result
 
-    monkeypatch.setattr("tools.generate_demo_cache.SignalClassifier", FakeClassifier)
+    monkeypatch.setattr("tools.offline.demo_cache.SignalClassifier", FakeClassifier)
     return calls
 
 
-def _run_main(monkeypatch, argv, fake_result=None):
-    """Invoke the tool's main() with a patched sys.argv and mocked deps."""
+def _run_main(
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    fake_result: ClassificationResult | None = None,
+) -> int:
+    """Invoke offline demo-cache through the CLI with mocked dependencies."""
     if fake_result is not None:
         _patch_classifier(monkeypatch, fake_result)
     monkeypatch.setattr(sys, "argv", ["generate_demo_cache.py", *argv])
-    monkeypatch.setattr("tools.generate_demo_cache.SignalStore", lambda path: MagicMock(
+    monkeypatch.setattr("tools.offline.demo_cache.SignalStore", lambda path: MagicMock(
         query=lambda vector, n_results=5: {
             "metadatas": [[]],
             "distances": [[]],
         },
     ))
-    try:
-        main()
-    except SystemExit as exc:
-        return exc.code
+    return main(["demo-cache", *argv])
 
 
 class TestParseArgs:
     """Argparse structure and validation."""
 
-    def test_files_required(self, monkeypatch):
+    def test_files_required(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The offline CLI rejects demo-cache without the required files flag."""
         monkeypatch.setattr(sys, "argv", ["generate_demo_cache.py"])
-        with pytest.raises(SystemExit):
-            _parse_args()
+        with pytest.raises(SystemExit) as error:
+            main(["demo-cache"])
+        assert error.value.code == 2
 
-    def test_cache_required_without_dry_run(self, monkeypatch):
+    def test_cache_required_without_dry_run(
+        self, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline demo-cache requires an output cache unless dry-run is set."""
         monkeypatch.setattr(
             sys,
             "argv",
@@ -227,6 +245,8 @@ class TestParseArgs:
         args = _parse_args()
         assert args.dry_run is False
         assert args.cache is None
+        assert run(args) == 1
+        assert "--cache is required unless --dry-run is set" in capsys.readouterr().out
 
 
 class TestDryRun:
@@ -276,7 +296,11 @@ class TestDryRun:
 class TestRealRun:
     """Real runs produce a cache JSON file."""
 
-    def test_one_shot_cache_shape(self, tmp_path, monkeypatch, capsys):
+    def test_one_shot_cache_shape(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline demo-cache preserves the one-shot cache schema."""
         meta_path = _build_one_shot(tmp_path)
         cache_path = tmp_path / "cache.json"
         fake_result = ClassificationResult(
@@ -297,17 +321,16 @@ class TestRealRun:
             "--cache",
             str(cache_path),
         ])
-        monkeypatch.setattr("tools.generate_demo_cache.SignalStore", lambda path: MagicMock(
-            query=lambda vector, n_results=5: {
-                "metadatas": [[{"label": "fm_broadcast"}]],
-                "distances": [[0.031]],
-            },
-        ))
+        monkeypatch.setattr(
+            "tools.offline.demo_cache.SignalStore", lambda path: MagicMock(
+                query=lambda vector, n_results=5: {
+                    "metadatas": [[{"label": "fm_broadcast"}]],
+                    "distances": [[0.031]],
+                },
+            ),
+        )
 
-        try:
-            main()
-        except SystemExit as exc:
-            exit_code = exc.code
+        exit_code = main(["demo-cache", *sys.argv[1:]])
 
         assert exit_code == 0
         assert cache_path.exists()
@@ -332,7 +355,10 @@ class TestRealRun:
         # Pretty-printed JSON uses indent=2.
         assert "  \"version\":" in raw
 
-    def test_cache_pretty_printed_indent_2(self, tmp_path, monkeypatch):
+    def test_cache_pretty_printed_indent_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Offline demo-cache writes JSON with two-space indentation."""
         meta_path = _build_one_shot(tmp_path)
         cache_path = tmp_path / "cache.json"
         fake_result = ClassificationResult(
@@ -353,19 +379,21 @@ class TestRealRun:
             "--cache",
             str(cache_path),
         ])
-        monkeypatch.setattr("tools.generate_demo_cache.SignalStore", lambda path: MagicMock())
+        monkeypatch.setattr(
+            "tools.offline.demo_cache.SignalStore", lambda path: MagicMock(),
+        )
 
-        try:
-            main()
-        except SystemExit as exc:
-            pass
+        assert main(["demo-cache", *sys.argv[1:]]) == 0
 
         raw = cache_path.read_text()
         # Indent of 2 spaces means the opening brace is followed by a
         # two-space indented key on the next line.
         assert "\n  \"version\":" in raw
 
-    def test_record_mode_multiple_chunks(self, tmp_path, monkeypatch):
+    def test_record_mode_multiple_chunks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Offline demo-cache classifies and caches every recorded chunk."""
         meta_path = _build_recording(tmp_path, chunks=3)
         cache_path = tmp_path / "cache.json"
         call_count = {"n": 0}
@@ -388,7 +416,7 @@ class TestRealRun:
                 )
 
         monkeypatch.setattr(
-            "tools.generate_demo_cache.SignalClassifier", CountingClassifier
+            "tools.offline.demo_cache.SignalClassifier", CountingClassifier
         )
         monkeypatch.setattr(sys, "argv", [
             "generate_demo_cache.py",
@@ -397,17 +425,16 @@ class TestRealRun:
             "--cache",
             str(cache_path),
         ])
-        monkeypatch.setattr("tools.generate_demo_cache.SignalStore", lambda path: MagicMock(
-            query=lambda vector, n_results=5: {
-                "metadatas": [[{"label": "fm_broadcast"}]],
-                "distances": [[0.01]],
-            },
-        ))
+        monkeypatch.setattr(
+            "tools.offline.demo_cache.SignalStore", lambda path: MagicMock(
+                query=lambda vector, n_results=5: {
+                    "metadatas": [[{"label": "fm_broadcast"}]],
+                    "distances": [[0.01]],
+                },
+            ),
+        )
 
-        try:
-            main()
-        except SystemExit as exc:
-            exit_code = exc.code
+        exit_code = main(["demo-cache", *sys.argv[1:]])
 
         assert exit_code == 0
         cache = json.loads(cache_path.read_text())
@@ -480,9 +507,10 @@ class TestFailures:
         assert "cap" in out.lower()
 
     def test_failed_file_does_not_abort_good_file(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        """A bad file and a good file together: good file is cached, exit 1."""
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline demo-cache caches good files alongside failures and returns 1."""
         good_path = _build_one_shot(tmp_path)
         bad_path = tmp_path / "bad.sigmf-meta"
         bad_path.write_text("not sigmf")
@@ -506,12 +534,11 @@ class TestFailures:
             "--cache",
             str(cache_path),
         ])
-        monkeypatch.setattr("tools.generate_demo_cache.SignalStore", lambda path: MagicMock())
+        monkeypatch.setattr(
+            "tools.offline.demo_cache.SignalStore", lambda path: MagicMock(),
+        )
 
-        try:
-            main()
-        except SystemExit as exc:
-            exit_code = exc.code
+        exit_code = main(["demo-cache", *sys.argv[1:]])
 
         assert exit_code == 1
         cache = json.loads(cache_path.read_text())

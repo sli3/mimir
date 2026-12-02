@@ -1,15 +1,16 @@
 """
-tests/tools/test_replay_capture.py — Tests for the replay CLI tool (Phase 70)
+tests/tools/test_offline_replay.py — Tests for the replay CLI tool (Phase 70)
 
-Exercises tools/replay_capture.py's argparse structure, exit codes, JSON
+Exercises tools/offline/replay.py's argparse structure, exit codes, JSON
 output flag, tolerance override, and Ctrl+C handling against REAL SigMF
 files built in tmp_path via save_capture() / save_recording() — no
 hardware.
 
 Run with:
-    uv run pytest tests/tools/test_replay_capture.py -v
+    uv run pytest tests/tools/test_offline_replay.py -v
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -21,7 +22,15 @@ from core.pipeline.capture import save_capture, save_recording
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
 from dashboard.shared_state import BAND_PROFILES
-from tools.replay_capture import _parse_args, _print_chunk, main
+from tools.offline.cli import main
+from tools.offline.replay import _print_chunk, add_arguments
+
+
+def _parse_args() -> argparse.Namespace:
+    """Parse offline subcommand flags using the shared argument definitions."""
+    parser = argparse.ArgumentParser()
+    add_arguments(parser)
+    return parser.parse_args()
 
 
 _FREQ_HZ = 98_000_000
@@ -90,10 +99,11 @@ def _build_recording(tmp_path: Path) -> Path:
     )
 
 
-def _run_main(monkeypatch, argv):
-    """Invoke the tool's main() with a patched sys.argv."""
-    monkeypatch.setattr(sys, "argv", ["replay_capture.py", *argv])
-    return main()
+def _run_main(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str],
+) -> int:
+    """Invoke offline replay through the package CLI and return its code."""
+    return main(["replay", *argv])
 
 
 class TestParseArgs:
@@ -172,8 +182,7 @@ def test_print_chunk_handles_null_measurements(
 
 
 class TestMainSuccess:
-    """Successful replays exit normally (no SystemExit), even with
-    mismatches — mismatches are findings, not failures."""
+    """Successful offline replays return zero even with fingerprint mismatches."""
 
     def test_one_shot_success(self, tmp_path, monkeypatch, capsys):
         meta_path = _build_one_shot(tmp_path)
@@ -223,30 +232,36 @@ class TestMainSuccess:
 
 
 class TestMainFailures:
-    """File-level failures exit 1; Ctrl+C exits 130."""
+    """File-level failures return 1; Ctrl+C returns 130."""
 
-    def test_malformed_file_exits_1(self, tmp_path, monkeypatch, capsys):
+    def test_malformed_file_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline replay reports malformed files and returns 1."""
         bad_path = tmp_path / "capture_98000000hz_20260819_000000.sigmf-meta"
         bad_path.write_text("not sigmf {{")
-        with pytest.raises(SystemExit) as excinfo:
-            _run_main(monkeypatch, [str(bad_path)])
-        assert excinfo.value.code == 1
+        assert _run_main(monkeypatch, [str(bad_path)]) == 1
         assert "ERROR" in capsys.readouterr().out
 
-    def test_missing_file_exits_1(self, tmp_path, monkeypatch, capsys):
-        with pytest.raises(SystemExit) as excinfo:
-            _run_main(monkeypatch, [str(tmp_path / "nope.sigmf-meta")])
-        assert excinfo.value.code == 1
+    def test_missing_file_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline replay returns 1 for a missing file."""
+        assert _run_main(monkeypatch, [str(tmp_path / "nope.sigmf-meta")]) == 1
 
-    def test_keyboard_interrupt_exits_130(self, tmp_path, monkeypatch, capsys):
+    def test_keyboard_interrupt_exits_130(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Offline replay reports interruption and returns 130."""
         meta_path = _build_one_shot(tmp_path)
 
         def _interrupt(*args, **kwargs):
             raise KeyboardInterrupt
 
-        # Patch the name as imported into the tool's own namespace.
-        monkeypatch.setattr("tools.replay_capture.replay_capture", _interrupt)
-        with pytest.raises(SystemExit) as excinfo:
-            _run_main(monkeypatch, [str(meta_path)])
-        assert excinfo.value.code == 130
+        # Patch the shared replay helper in the offline subcommand namespace.
+        monkeypatch.setattr("tools.offline.replay.replay_capture", _interrupt)
+        assert _run_main(monkeypatch, [str(meta_path)]) == 130
         assert "Interrupted" in capsys.readouterr().out

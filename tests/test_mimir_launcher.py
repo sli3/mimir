@@ -248,6 +248,22 @@ def test_package_tool_arguments(fake_repo: Path) -> None:
     ]
 
 
+
+def test_offline_package_tool_arguments(fake_repo: Path) -> None:
+    """Launch offline replay as a module with its path and no SDR warning."""
+    package = fake_repo / "tools/offline"
+    package.mkdir()
+    (package / "__main__.py").touch()
+    result = run_launcher(
+        fake_repo, "tool", "offline", "replay", "x.sigmf-meta", stdin="\n"
+    )
+    assert result.returncode == 0
+    assert recorded_arguments(fake_repo) == [
+        "-s", "-m", "tools.offline", "replay", "x.sigmf-meta",
+    ]
+    assert "This tool opens the SDR" not in result.stdout
+
+
 def test_demo_auto_pick(fake_repo: Path) -> None:
     """Choose the newest complete cached capture over incomplete ones."""
     add_capture(fake_repo, "older", 100)

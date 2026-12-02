@@ -1,10 +1,10 @@
-"""Tests for tools/diagnose_live.py."""
+"""Tests for tools/offline/live_check.py."""
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tools.diagnose_live import DiagnosticSession, _render_ascii_bar
+from tools.offline.live_check import DiagnosticSession, _render_ascii_bar
 
 
 # =============================================================================
@@ -75,8 +75,8 @@ class TestRenderAsciiBar:
 
 @pytest.fixture
 def mock_session() -> DiagnosticSession:
-    """Create a DiagnosticSession with a mocked socketio.Client."""
-    with patch("tools.diagnose_live.socketio.Client") as mock_cls:
+    """Create an offline live-check session with a mocked Socket.IO client."""
+    with patch("tools.offline.live_check.socketio.Client") as mock_cls:
         mock_cls.return_value = MagicMock()
         session = DiagnosticSession("http://localhost:5000", 10)
         yield session
@@ -352,8 +352,8 @@ class TestEventRate:
         assert rate == 5.0  # 50 / 10
 
     def test_rate_with_custom_duration(self) -> None:
-        """Rate calculation works with different durations."""
-        with patch("tools.diagnose_live.socketio.Client") as mock_cls:
+        """Offline live-check computes the rate for a custom duration."""
+        with patch("tools.offline.live_check.socketio.Client") as mock_cls:
             mock_cls.return_value = MagicMock()
             session = DiagnosticSession("http://localhost:5000", 30)
             session.spectrum_update_count = 60
@@ -371,8 +371,8 @@ class TestSessionInit:
     """Tests for DiagnosticSession initialisation."""
 
     def test_initial_counts_zero(self) -> None:
-        """All counters start at zero."""
-        with patch("tools.diagnose_live.socketio.Client") as mock_cls:
+        """Offline live-check starts with zero counts and no connection error."""
+        with patch("tools.offline.live_check.socketio.Client") as mock_cls:
             mock_cls.return_value = MagicMock()
             session = DiagnosticSession("http://localhost:5000", 10)
             assert session.spectrum_update_count == 0
@@ -380,9 +380,11 @@ class TestSessionInit:
             assert session.connection_error is False
 
     def test_handlers_registered(self) -> None:
-        """Event handlers are registered on client."""
+        """Offline live-check registers spectrum_update and scan_result handlers."""
         mock_client = MagicMock()
-        with patch("tools.diagnose_live.socketio.Client", return_value=mock_client):
+        with patch(
+            "tools.offline.live_check.socketio.Client", return_value=mock_client,
+        ):
             session = DiagnosticSession("http://localhost:5000", 10)
             assert session._client.on.call_count >= 2
             # Should have registered spectrum_update and scan_result
