@@ -725,6 +725,85 @@ describe('RadarScopePanel', () => {
       { bearing_deg: bearing + 20, range_nm: 10, ts: 11000 },
     ]
 
+    it.each([90, null])('keeps decorations out of pointer selection while track %s markers select', (track) => {
+      // jsdom does not hit-test pointer-events; assert attributes rather than
+      // synthesising clicks on decorations that a browser would ignore.
+      const onSelectAircraft = vi.fn()
+      const trailsRef = { current: new Map([['ABC123', history(45)]]) }
+      render(<RadarScopePanel adsbAircraft={{ ABC123: { ...aircraft.ABC123, track } }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} onSelectAircraft={onSelectAircraft} />)
+      for (const id of ['radar-prediction-box', 'radar-prediction-line', 'radar-prediction-ghosts', 'radar-blip-highlight']) {
+        expect(screen.getByTestId(id)).toHaveAttribute('pointer-events', 'none')
+      }
+      const blip = screen.getByTestId('radar-blip')
+      expect(blip.querySelector('polyline')).toHaveAttribute('pointer-events', 'none')
+      // Inspect direct children without :scope, which jsdom mishandles on SVG
+      // groups. Circles without a test ID are trails, excluding the marker/ring.
+      const trailDots = Array.from(blip.children).filter(
+        (child) => child.localName === 'circle' && !child.hasAttribute('data-testid'),
+      )
+      expect(trailDots.length).toBeGreaterThan(0)
+      for (const dot of trailDots) expect(dot).toHaveAttribute('pointer-events', 'none')
+      fireEvent.click(screen.getByTestId(track === null ? 'radar-contact-dot' : 'radar-contact-arrow'))
+      expect(onSelectAircraft).toHaveBeenCalledTimes(1)
+      expect(onSelectAircraft).toHaveBeenCalledWith('ABC123')
+    })
+
+    describe('remembered box side', () => {
+      const ac = { ...aircraft.ABC123, bearing_deg: 0, range_nm: 10 }
+
+      /** Seed a bearing-only vector without adding a new timestamp on render. */
+      const sideProps = (bearingChange) => ({
+        adsbAircraft: { ABC123: ac },
+        focusedFreq: TUNED_FREQ,
+        selectedIcao: 'ABC123',
+        trailsRef: { current: new Map([['ABC123', bearingChange === null
+          ? [{ bearing_deg: 0, range_nm: 10, ts: 11000 }]
+          : [
+            { bearing_deg: 0, range_nm: 10, ts: 1000 },
+            { bearing_deg: bearingChange, range_nm: 10, ts: 11000 },
+          ]]]) },
+      })
+
+      /** Read the visible box side from its text anchor, independent of padding. */
+      const boxAnchor = () => screen.getByTestId('radar-prediction-box').querySelector('text').getAttribute('text-anchor')
+
+      it('holds its side across small sign changes and switches for clear direction changes', () => {
+        // At north, +/-0.1 degrees over 10 s projects to dx about +/-0.29
+        // viewBox units; +/-20 degrees projects to +/-37.5, beyond the 3-unit gate.
+        const { rerender } = render(<RadarScopePanel {...sideProps(-20)} />)
+        expect(boxAnchor()).toBe('start')
+        for (const bearing of [-0.1, 0.1]) {
+          rerender(<RadarScopePanel {...sideProps(bearing)} />)
+          expect(boxAnchor()).toBe('start')
+        }
+        rerender(<RadarScopePanel {...sideProps(20)} />)
+        expect(boxAnchor()).toBe('end')
+        rerender(<RadarScopePanel {...sideProps(-0.1)} />)
+        expect(boxAnchor()).toBe('end')
+        rerender(<RadarScopePanel {...sideProps(-20)} />)
+        expect(boxAnchor()).toBe('start')
+      })
+
+      it('retains the remembered right side when the vector becomes unavailable', () => {
+        // A right-side fixture distinguishes memory from the default left side.
+        const { rerender } = render(<RadarScopePanel {...sideProps(-20)} />)
+        expect(boxAnchor()).toBe('start')
+        rerender(<RadarScopePanel {...sideProps(null)} />)
+        expect(boxAnchor()).toBe('start')
+        expect(screen.getByTestId('radar-prediction-box')).not.toHaveTextContent('θ')
+      })
+
+      it.each(['deselected', 'removed'])('forgets the previous side when the aircraft is %s', (change) => {
+        // Reselecting without a vector must use the fresh-selection left default.
+        const { rerender } = render(<RadarScopePanel {...sideProps(-20)} />)
+        expect(boxAnchor()).toBe('start')
+        const props = sideProps(null)
+        rerender(<RadarScopePanel {...props} {...(change === 'deselected' ? { selectedIcao: null } : { adsbAircraft: {} })} />)
+        rerender(<RadarScopePanel {...sideProps(null)} />)
+        expect(boxAnchor()).toBe('end')
+      })
+    })
+
     it('test_selected_aircraft_renders_box_not_plain_label', () => {
       const trailsRef = { current: new Map([['ABC123', history(45)]]) }
       const { container } = render(<RadarScopePanel adsbAircraft={aircraft} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />)

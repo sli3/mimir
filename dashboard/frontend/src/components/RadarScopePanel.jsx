@@ -24,6 +24,9 @@ const SCOPE_MAX_R = 150
 export const TRAIL_MAX_POINTS = 8
 const TRAIL_STALE_MS = 90000
 
+// Ignore small horizontal direction changes when placing the selected box.
+const BOX_SIDE_SWITCH_THRESHOLD = 3 // SVG viewBox units.
+
 // Round to 2 decimal places so no float noise (e.g. 162.49999999999999)
 // ever reaches an SVG attribute.
 const r2 = (n) => Number(n.toFixed(2))
@@ -61,6 +64,9 @@ function formatContactAltitude(altitudeFt) {
  * The deliberate shared trail Map is updated in the contacts memo and read
  * when rendering predictions, with local react-hooks/refs exemptions.
  * The memo also depends on the stable shared or local trail ref.
+ * Selected box sides persist through small direction changes and missing
+ * vectors until deselection or removal. Decorations ignore pointer events
+ * so only contact markers and plain labels activate pointer selection.
  *
  * @param {Object} adsbAircraft - Map of ICAO address -> aircraft state
  * @param {number|null} focusedFreq - Currently tuned frequency in Hz
@@ -91,6 +97,9 @@ export default function RadarScopePanel({
   // every render, the ?? pick is just at the read site.
   const ownTrailsRef = useRef(new Map())
   const trailsRef = trailsRefProp ?? ownTrailsRef
+
+  // Per-selection placement memory; idempotent writes do not trigger renders.
+  const boxSidesRef = useRef(new Map())
 
   // Four rings share the configured range; the centre ring and dot mark
   // the receiver. Compass and lower-left range labels use theme fonts
@@ -170,7 +179,13 @@ export default function RadarScopePanel({
   // This is a deliberate departure from normal React purity conventions —
   // flagged explicitly so a code reviewer doesn't read it as an
   // accidental anti-pattern.
-  /* eslint-disable react-hooks/refs -- Deliberate shared trail Map design: update history in the memo before both panels render. */
+  /* eslint-disable react-hooks/refs -- Deliberate ref Maps: update shared trails and idempotent box placement before rendering. */
+  // Prune on every render, including selection-only changes that skip the memo.
+  for (const icao of boxSidesRef.current.keys()) {
+    if (icao !== selectedIcao || !Object.hasOwn(adsbAircraft, icao)) {
+      boxSidesRef.current.delete(icao)
+    }
+  }
   const contacts = useMemo(() => {
     const trails = trailsRef.current
     const liveIcaos = new Set(Object.keys(adsbAircraft))
@@ -294,10 +309,12 @@ export default function RadarScopePanel({
               </filter>
             </defs>
             {chrome}
-            {/* eslint-disable react-hooks/refs -- Deliberate shared trail Map design: render predictions from the same history as PathPredictionPanel. */}
+            {/* eslint-disable react-hooks/refs -- Deliberate ref Maps: read shared trails and remember idempotent box placement. */}
             {contacts.map((ac) => {
               const showTrail = ac.trailPoints.length > 0
               const n = ac.trailPoints.length
+              // The group handles marker/label clicks and keyboard activation;
+              // trails and selected decorations ignore pointer events to avoid toggles.
               return (
                 <g
                   key={ac.icao}
@@ -319,7 +336,9 @@ export default function RadarScopePanel({
                 >
                   {showTrail && (
                     <>
+                      {/* Historical positions ignore pointer events: they are not contacts. */}
                       <polyline
+                        pointerEvents="none"
                         points={[...ac.trailPoints, { x: ac.x, y: ac.y }].map((p) => `${p.x},${p.y}`).join(' ')}
                         fill="none"
                         stroke="var(--accent)"
@@ -329,6 +348,7 @@ export default function RadarScopePanel({
                       {ac.trailPoints.map((pt, i) => (
                         <circle
                           key={`trail-${ac.icao}-${i}`}
+                          pointerEvents="none"
                           cx={pt.x}
                           cy={pt.y}
                           r={r2(1.4 + (i / n) * 1.2)}
@@ -343,7 +363,9 @@ export default function RadarScopePanel({
                       fading toward the projected end. No prediction renders if <2 trail
                       points exist yet (normal startup state, not an error). Rendered
                       before the main blip so the cyan blip and amber selection ring
-                      still visually sit on top (consistent with existing z-order). */}
+                      still visually sit on top (consistent with existing z-order).
+                      Prediction decorations ignore pointer events so clicking them
+                      cannot bubble a selection toggle through the contact group. */}
                   {ac.icao === selectedIcao && (() => {
                     const history = trailsRef.current.get(ac.icao)
                     // ADV-02 (Phase 58-FIX): a trail can yield a truthy
@@ -385,18 +407,14 @@ export default function RadarScopePanel({
                       : null
                     const dx = there ? there.x - here.x : 0
                     const dy = there ? there.y - here.y : 0
-                    // Keep the detail box away from the ACTUAL direction the
-                    // line/dots point on screen — not just the sign of
-                    // thetaDegPerSec. Fixed 2026-08-09 (live traffic:
-                    // 7C389F, 7C2EB8): the old theta-only heuristic ignored
-                    // deltaR's contribution to the real (dx, dy) direction,
-                    // so whenever range-rate's effect outweighed bearing-
-                    // rate's, the box landed on the SAME side as the line
-                    // instead of away from it, causing visible overlap. dx
-                    // (horizontal screen direction) is the correct signal:
-                    // if the true direction points right, put the box left,
-                    // and vice versa.
-                    const boxOnLeft = !v || dx >= 0
+                    // Place the box opposite the real horizontal screen direction,
+                    // which combines bearing and range rates. Remember its side
+                    // through small sign changes near vertical motion; switch only
+                    // beyond the threshold. Missing vectors retain the last side,
+                    // defaulting left on a fresh selection. Repeated writes agree.
+                    let boxOnLeft = boxSidesRef.current.get(ac.icao) ?? (!v || dx >= 0)
+                    if (v && Math.abs(dx) > BOX_SIDE_SWITCH_THRESHOLD) boxOnLeft = dx >= 0
+                    boxSidesRef.current.set(ac.icao, boxOnLeft)
                     // BOX_PAD_X: horizontal gap (px) between the rect's
                     // border and the text sitting inside it. Previously
                     // 0 — boxX (the text's own anchor coordinate) was
@@ -426,7 +444,7 @@ export default function RadarScopePanel({
                     // box does not collide with the blip or selection ring.
                     const boxHeight = v ? 43 : 14
                     const box = (
-                      <g data-testid="radar-prediction-box" data-icao={ac.icao}>
+                      <g data-testid="radar-prediction-box" data-icao={ac.icao} pointerEvents="none">
                         <rect
                           x={rectX}
                           y={rectY}
@@ -558,7 +576,7 @@ export default function RadarScopePanel({
                       // the line (--warn). Every coordinate passes
                       // through r2() so no NaN or float noise can reach an
                       // SVG attribute.
-                      <g data-testid="radar-prediction-ghosts" data-icao={ac.icao}>
+                      <g data-testid="radar-prediction-ghosts" data-icao={ac.icao} pointerEvents="none">
                         <circle
                           data-testid="radar-prediction-ghost-dot"
                           data-position="1"
@@ -590,7 +608,7 @@ export default function RadarScopePanel({
                     ) : null
                     return (
                       <>
-                        <g data-testid="radar-prediction-line" data-icao={ac.icao}>
+                        <g data-testid="radar-prediction-line" data-icao={ac.icao} pointerEvents="none">
                           <line
                             x1={r2(lineStart.x)}
                             y1={r2(lineStart.y)}
@@ -627,10 +645,11 @@ export default function RadarScopePanel({
                       filter="url(#mimir-radar-glow)"
                     />
                   )}
-                  {/* Draw the selection ring after either contact marker. */}
+                  {/* Draw the selection ring above the marker, ignoring pointer events. */}
                   {ac.icao === selectedIcao && (
                     <circle
                       data-testid="radar-blip-highlight"
+                      pointerEvents="none"
                       cx={ac.x}
                       cy={ac.y}
                       r={ac.range_nm < maxRangeNm * 0.25 ? 6 : 5}
