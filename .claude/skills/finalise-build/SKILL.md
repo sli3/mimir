@@ -208,6 +208,10 @@ result; record them as he gave them.
    definition) recording the result. One Hindsight `retain` digest: the
    hardware result in Prin's words and any lesson he gave, as a hardware
    finding. Then the card, as KANZO BOARD 4g in your agent definition.
+   Then update the build's vault session note (vault-keeper skill): set its
+   Open threads line to the result in Prin's words, plus the new fix card on
+   a failure, with a targeted Edit. On a pass that also closes an earlier
+   failed build, update that build's note the same way.
 6. COMMIT. If step 3 changed any file, one governance commit with the `docs`
    prefix through git-workflow, subject naming the result, for example
    `docs: hardware check passed (rf#12)`. COMMIT GATE applies. Never push.
