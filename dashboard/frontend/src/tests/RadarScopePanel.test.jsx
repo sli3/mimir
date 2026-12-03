@@ -493,25 +493,94 @@ describe('RadarScopePanel', () => {
       expect(container.querySelectorAll('[data-testid="radar-blip"] circle[r]').length).toBeGreaterThanOrEqual(1)
     })
 
-    it('caps trail history at TRAIL_MAX_POINTS (8), evicting oldest first', () => {
+    it('caps spaced trail history at TRAIL_MAX_POINTS (8), evicting oldest first', () => {
       const base = { icao: 'ABC123', callsign: 'TEST1', range_nm: 10 }
+      const trailsRef = { current: new Map() }
       const { container, rerender } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: { ...base, bearing_deg: 0, timestamp: '1970-01-01T00:00:00.000Z' } }} focusedFreq={TUNED_FREQ} />
+        <RadarScopePanel adsbAircraft={{ ABC123: { ...base, bearing_deg: 0, timestamp: '1970-01-01T00:00:00.000Z' } }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
       )
-      // Push 9 more distinct-timestamp updates (10 total) -> history
-      // should cap at 8 stored points, so 7 trail points render
-      // (8 stored minus 1 for the current position).
+      // Spaced updates settle new points. Ten stored candidates leave the
+      // newest eight, of which seven render behind the current position.
       for (let i = 1; i <= 9; i++) {
         rerender(
           <RadarScopePanel
-            adsbAircraft={{ ABC123: { ...base, bearing_deg: i * 5, timestamp: new Date(i * 1000).toISOString() } }}
+            adsbAircraft={{ ABC123: { ...base, bearing_deg: i * 5, timestamp: new Date(i * 6000).toISOString() } }}
             focusedFreq={TUNED_FREQ}
+            trailsRef={trailsRef}
           />
         )
       }
+      expect(trailsRef.current.get('ABC123').map((point) => point.ts))
+        .toEqual(Array.from({ length: 8 }, (_, i) => (i + 2) * 6000))
       const allCircles = container.querySelectorAll('[data-testid="radar-blip"] circle')
-      // Blip circle (1) + trail-point circles (<= 7) per aircraft.
-      expect(allCircles.length).toBeLessThanOrEqual(8)
+      // One blip circle plus seven historical trail circles.
+      expect(allCircles.length).toBe(8)
+    })
+
+    it('overwrites rapid fixes while keeping the latest position and one ping per fresh fix', () => {
+      const base = { icao: 'ABC123', bearing_deg: 45, range_nm: 10 }
+      const trailsRef = { current: new Map() }
+      const { rerender } = render(
+        <RadarScopePanel adsbAircraft={{ ABC123: { ...base, timestamp: new Date(0).toISOString() } }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+      )
+      let previousPing = screen.getByTestId('radar-blip-ping')
+      for (let seconds = 1; seconds <= 4; seconds++) {
+        const ac = { ...base, bearing_deg: 45 + seconds, range_nm: 10 - seconds / 10, timestamp: new Date(seconds * 1000).toISOString() }
+        const props = { adsbAircraft: { ABC123: ac }, focusedFreq: TUNED_FREQ, trailsRef }
+        rerender(<RadarScopePanel {...props} />)
+        const history = trailsRef.current.get('ABC123')
+        expect(history).toEqual([
+          { bearing_deg: 45, range_nm: 10, ts: 0 },
+          { bearing_deg: ac.bearing_deg, range_nm: ac.range_nm, ts: seconds * 1000 },
+        ])
+        const ping = screen.getByTestId('radar-blip-ping')
+        expect(screen.getAllByTestId('radar-blip-ping')).toHaveLength(1)
+        expect(ping).not.toBe(previousPing)
+        expect(previousPing.isConnected).toBe(false)
+        const pos = projectToScope(ac.bearing_deg, ac.range_nm, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+        expect(ping).toHaveAttribute('cx', String(r2(pos.x)))
+        expect(ping).toHaveAttribute('cy', String(r2(pos.y)))
+        // Reprocessing the same position time neither replaces the point nor pings.
+        const newest = history[history.length - 1]
+        rerender(<RadarScopePanel {...props} adsbAircraft={{ ABC123: { ...ac } }} />)
+        expect(screen.getByTestId('radar-blip-ping')).toBe(ping)
+        expect(history[history.length - 1]).toBe(newest)
+        previousPing = ping
+      }
+      // Passthrough uses the latest overwritten point, without a ping.
+      rerender(<RadarScopePanel adsbAircraft={{ ABC123: { ...base, bearing_deg: null, timestamp: new Date(4500).toISOString() } }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />)
+      const marker = screen.getByTestId('radar-contact-dot')
+      const latest = projectToScope(49, 9.6, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      expect(marker).toHaveAttribute('cx', String(r2(latest.x)))
+      expect(marker).toHaveAttribute('cy', String(r2(latest.y)))
+      expect(screen.queryByTestId('radar-blip-ping')).toBeNull()
+    })
+
+    it('spreads settled trail points over a longer history with one-second updates', () => {
+      const trailsRef = { current: new Map() }
+      const base = { icao: 'ABC123', bearing_deg: 0, range_nm: 10 }
+      const { rerender } = render(
+        <RadarScopePanel adsbAircraft={{ ABC123: { ...base, timestamp: new Date(0).toISOString() } }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+      )
+      for (let seconds = 1; seconds <= 40; seconds++) {
+        rerender(<RadarScopePanel adsbAircraft={{ ABC123: { ...base, bearing_deg: seconds, timestamp: new Date(seconds * 1000).toISOString() } }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />)
+      }
+      const history = trailsRef.current.get('ABC123')
+      expect(history).toHaveLength(8)
+      expect(history[history.length - 1]).toEqual({ bearing_deg: 40, range_nm: 10, ts: 40000 })
+      // Settled points retain the last fix before the threshold. Their spacing
+      // is roughly 4 to 5 s at this cadence, rather than an exact 5 s promise.
+      for (let i = 1; i < history.length - 1; i++) {
+        const gap = history[i].ts - history[i - 1].ts
+        expect(gap).toBeGreaterThanOrEqual(4000)
+        expect(gap).toBeLessThanOrEqual(5000)
+      }
+      const span = history[history.length - 1].ts - history[0].ts
+      expect(span).toBeGreaterThanOrEqual(28000)
+      expect(span).toBeLessThanOrEqual(35000)
+      const vector = derivePredictionVector(history)
+      expect(vector.thetaDegPerSec).toBeCloseTo(1, 10)
+      expect(vector.deltaRNmPerSec).toBe(0)
     })
 
     it('clears the trail after a gap exceeding the staleness cutoff', () => {
@@ -574,7 +643,7 @@ describe('RadarScopePanel', () => {
       )
       rerender(
         <RadarScopePanel
-          adsbAircraft={{ ABC123: { ...base, range_nm: 35, timestamp: '1970-01-01T00:00:02.000Z' } }}
+          adsbAircraft={{ ABC123: { ...base, range_nm: 35, timestamp: '1970-01-01T00:00:07.000Z' } }}
           focusedFreq={TUNED_FREQ}
           maxRangeNm={40}
         />
@@ -587,7 +656,7 @@ describe('RadarScopePanel', () => {
       // 30 and 35 are not, and are dropped by the per-point filter.
       rerender(
         <RadarScopePanel
-          adsbAircraft={{ ABC123: { ...base, range_nm: 3, timestamp: '1970-01-01T00:00:03.000Z' } }}
+          adsbAircraft={{ ABC123: { ...base, range_nm: 3, timestamp: '1970-01-01T00:00:13.000Z' } }}
           focusedFreq={TUNED_FREQ}
           maxRangeNm={5}
         />
@@ -1056,6 +1125,69 @@ describe('RadarScopePanel', () => {
     // the ring, before the fixed-length vector is applied.
     const GHOST_LINE_LENGTH_PX = SCOPE_MAX_R * 0.22
     const RING_CLEARANCE_PX = 8
+
+    it('points north-east along the aircraft track near the receiver', () => {
+      // Screenshot regression: a rapid bearing change near the receiver
+      // sends the polar fallback downwards, despite a north-east track.
+      const ac = {
+        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
+        track: 50, groundspeed: 158, timestamp: '1970-01-01T00:00:11.000Z',
+      }
+      const trail = [
+        { bearing_deg: 302, range_nm: 1.5, ts: 1000 },
+        { bearing_deg: 322, range_nm: 1.3, ts: 11000 },
+      ]
+      const trailsRef = { current: new Map([['ABC123', trail]]) }
+      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />)
+      const line = screen.getByTestId('radar-prediction-line').querySelector('line')
+      const dx = Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))
+      const dy = Number(line.getAttribute('y2')) - Number(line.getAttribute('y1'))
+      expect(dx).toBeGreaterThan(0)
+      expect(dy).toBeLessThan(0)
+      // SVG y grows downwards; the screen direction is sin(track), -cos(track).
+      const length = Math.hypot(dx, dy)
+      expect(dx / length).toBeCloseTo(Math.sin(50 * Math.PI / 180), 2)
+      expect(dy / length).toBeCloseTo(-Math.cos(50 * Math.PI / 180), 2)
+      const dots = screen.getAllByTestId('radar-prediction-ghost-dot')
+      expect(dots).toHaveLength(3)
+      expect(Number(dots[2].getAttribute('cx'))).toBeGreaterThan(Number(dots[0].getAttribute('cx')))
+      expect(Number(dots[2].getAttribute('cy'))).toBeLessThan(Number(dots[0].getAttribute('cy')))
+      expect(line).toHaveAttribute('x2', dots[2].getAttribute('cx'))
+      expect(line).toHaveAttribute('y2', dots[2].getAttribute('cy'))
+      // The box goes opposite the indicator, while rates remain trail-derived.
+      const box = screen.getByTestId('radar-prediction-box')
+      expect(box.querySelector('text')).toHaveAttribute('text-anchor', 'end')
+      expect(box).toHaveTextContent('θ +2.0°/s')
+      expect(box).toHaveTextContent('Δr -0.02nm/s')
+    })
+
+    it('keeps the two-fix gate even when track and groundspeed are available', () => {
+      const ac = {
+        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
+        track: 50, groundspeed: 158, timestamp: '1970-01-01T00:00:01.000Z',
+      }
+      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" />)
+      expect(screen.queryByTestId('radar-prediction-line')).toBeNull()
+      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
+      expect(screen.getByTestId('radar-prediction-box')).toHaveTextContent('ABC123')
+    })
+
+    it('shows trail rates but no directional dots for zero groundspeed', () => {
+      const ac = {
+        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
+        track: 50, groundspeed: 0, timestamp: '1970-01-01T00:00:11.000Z',
+      }
+      const trailsRef = { current: new Map([['ABC123', [
+        { bearing_deg: 302, range_nm: 1.5, ts: 1000 },
+        { bearing_deg: 322, range_nm: 1.3, ts: 11000 },
+      ]]]) }
+      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />)
+      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
+      expect(screen.getByTestId('radar-prediction-box')).toHaveTextContent('θ +2.0°/s')
+      const line = screen.getByTestId('radar-prediction-line').querySelector('line')
+      expect(line.getAttribute('x2')).toBe(line.getAttribute('x1'))
+      expect(line.getAttribute('y2')).toBe(line.getAttribute('y1'))
+    })
 
     // Compute the expected dot coordinates exactly as the component does:
     // unit vector of (there - here), start point offset RING_CLEARANCE_PX

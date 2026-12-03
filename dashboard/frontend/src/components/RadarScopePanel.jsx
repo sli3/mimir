@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useRef } from 'react'
 import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency } from './radar/projection.js'
-import { PREDICTION_HORIZON_SEC, derivePredictionVector, projectPosition } from '../utils/pathPrediction.js'
+import { PREDICTION_HORIZON_SEC, derivePredictionVector, predictPosition } from '../utils/pathPrediction.js'
 import { formatDeltaR } from '../utils/aircraftFormat.js'
 
 // The timestamp arriving from the backend is an ISO 8601 string (see server.py:666),
@@ -16,13 +16,17 @@ const SCOPE_CY = 162.5
 const SCOPE_MAX_R = 150
 
 // The trail cap also supplies RadarPage's metadata.
-// TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft cutoff (useSocket.js:174) and the backend's AIRCRAFT_EXPIRY_SEC — both
+// TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft cutoff (useSocket.js:193) and the backend's AIRCRAFT_EXPIRY_SEC — both
 // are meant to represent "how long before we consider an aircraft's last
 // known position too old to trust", but are currently three independent
 // hardcoded literals with no shared source. Documented pre-existing
 // pattern; not something Phase 50 fixes.
 export const TRAIL_MAX_POINTS = 8
 const TRAIL_STALE_MS = 90000
+// With roughly 1 s fixes, settled points are roughly 4 to 5 s apart:
+// overwriting retains the last fix before the threshold. Eight points then
+// cover roughly 28 to 35 s while the newest point stays current.
+const TRAIL_MIN_INTERVAL_MS = 5000
 
 // Ignore small horizontal direction changes when placing the selected box.
 const BOX_SIDE_SWITCH_THRESHOLD = 3 // SVG viewBox units.
@@ -59,8 +63,10 @@ function formatContactAltitude(altitudeFt) {
  * Trail and passthrough: Each aircraft maintains a breadcrumb trail of
  * up to 8 historical positions (TRAIL_MAX_POINTS). Merged records retain
  * positionTimestamp across position-less frames, so only fresh positions
- * extend the trail and restart the ping ring. Positions older than 90 seconds
- * relative to the latest frame are hidden without clearing history. Raw
+ * update the trail and restart the ping ring. Rapid fixes overwrite the newest
+ * point until it is time to settle another point, keeping the current position
+ * in history. Positions older than 90 seconds relative to the latest frame
+ * are hidden without clearing history. Raw
  * records with invalid positions can pass through from recent stored history
  * without extending the trail or drawing a ping.
  * The deliberate shared trail Map is updated in the contacts memo and read
@@ -69,6 +75,8 @@ function formatContactAltitude(altitudeFt) {
  * Selected box sides persist through small direction changes and missing
  * vectors until deselection or removal. Decorations ignore pointer events
  * so only contact markers and plain labels activate pointer selection.
+ * Prediction direction uses aircraft track/groundspeed when available,
+ * falling back to polar trail rates. The θ/Δr readouts always use trail rates.
  *
  * @param {Object} adsbAircraft - Map of ICAO address -> aircraft state
  * @param {number|null} focusedFreq - Currently tuned frequency in Hz
@@ -204,7 +212,8 @@ export default function RadarScopePanel({
         // Raw or invalid-position records can reuse recent trail history.
         // Normal merged position-less frames retain valid bearing/range and
         // use the positionTimestamp guard below instead. Passthrough leaves
-        // history untouched and supplies no ping timestamp.
+        // history untouched and supplies no ping timestamp. The newest stored
+        // point is the latest position even when rapid fixes overwrite it.
         const history = trails.get(ac.icao)
         if (!history || history.length === 0) continue
         const last = history[history.length - 1]
@@ -250,8 +259,9 @@ export default function RadarScopePanel({
       )
 
       // Trail bookkeeping uses position time so merged position-less frames
-      // neither duplicate fixes nor restart pings. A fresh position after a
-      // long gap starts a new history; invalid raw records pass through above.
+      // neither duplicate fixes nor restart pings. Rapid fixes replace the
+      // newest point until spaced from the second-newest by the threshold.
+      // A long gap resets history; invalid raw records pass through above.
       let history = trails.get(ac.icao)
       if (!history) {
         history = []
@@ -264,7 +274,13 @@ export default function RadarScopePanel({
         history.length = 0
       }
       if (!last || last.ts !== ts) {
-        history.push({ bearing_deg: ac.bearing_deg, range_nm: ac.range_nm, ts })
+        const point = { bearing_deg: ac.bearing_deg, range_nm: ac.range_nm, ts }
+        if (history.length >= 2
+          && ts - history[history.length - 2].ts < TRAIL_MIN_INTERVAL_MS) {
+          history[history.length - 1] = point
+        } else {
+          history.push(point)
+        }
         if (history.length > TRAIL_MAX_POINTS) history.shift()
       }
 
@@ -379,8 +395,9 @@ export default function RadarScopePanel({
                       ))}
                     </>
                   )}
-                  {/* Phase 52: projected ghost line for the selected aircraft only.
-                      Physics-only linear extrapolation from oldest/newest trail points,
+                  {/* Projected ghost line for the selected aircraft only.
+                      Uses aircraft track/groundspeed where available, otherwise
+                      polar rates derived from oldest/newest trail points,
                       fading toward the projected end. No prediction renders if <2 trail
                       points exist yet (normal startup state, not an error). Rendered
                       before the main blip so the cyan blip and amber selection ring
@@ -404,7 +421,7 @@ export default function RadarScopePanel({
                       ? rawV
                       : null
                     const proj = v
-                      ? projectPosition(ac.bearing_deg, ac.range_nm, v.thetaDegPerSec, v.deltaRNmPerSec, PREDICTION_HORIZON_SEC)
+                      ? predictPosition(ac, v, PREDICTION_HORIZON_SEC)
                       : null
                     const label = ac.callsign || ac.icao
                     // Real direction vector, computed EARLY (moved up from
@@ -415,8 +432,8 @@ export default function RadarScopePanel({
                     // duplicated or deferred.
                     //
                     // Clamp the projected range to the outer ring: an aircraft
-                    // projecting beyond maxRangeNm still shows a line ending at
-                    // the ring edge, rather than vanishing. A fast-departing
+                    // projecting beyond maxRangeNm still shows an indicator
+                    // directed towards the ring edge. A fast-departing
                     // aircraft hitting the ring is genuinely informative, not
                     // noise (Phase 52 follow-up — originally this branch
                     // silently hid the line past maxRangeNm; the bearing is
@@ -429,7 +446,7 @@ export default function RadarScopePanel({
                     const dx = there ? there.x - here.x : 0
                     const dy = there ? there.y - here.y : 0
                     // Place the box opposite the real horizontal screen direction,
-                    // which combines bearing and range rates. Remember its side
+                    // using track/groundspeed or the polar fallback. Remember its side
                     // through small sign changes near vertical motion; switch only
                     // beyond the threshold. Missing vectors retain the last side,
                     // defaulting left on a fresh selection. Repeated writes agree.
@@ -515,7 +532,8 @@ export default function RadarScopePanel({
                     if (!proj) return box
                     // Direction indicator: a fixed-length on-screen line from a point
                     // offset 8 px from `here` (the blip centre) toward the same true
-                    // bearing+range direction as the underlying vector (`here` -> `there`),
+                    // projected direction (`here` -> `there`), from track/groundspeed
+                    // when available or polar trail rates otherwise,
                     // with three evenly-spaced marker dots along it. The start offset keeps
                     // the near end of the line and dot1 clear of the blip's own selection
                     // ring (r=6). This is NOT a to-scale forecast of where the aircraft
@@ -552,11 +570,11 @@ export default function RadarScopePanel({
                     // don't touch the ring either.
                     const RING_CLEARANCE_PX = 8
                     // Degenerate guard: a non-null vector can still produce a
-                    // sub-pixel on-screen displacement (tiny theta/deltaR). In
-                    // that case render the line + box but NO dots — no NaN or
-                    // zero-length direction may leak into SVG attributes. The
-                    // box's θ/Δr readouts correctly indicate "no meaningful
-                    // motion" for this case, so nothing is lost. In the
+                    // sub-pixel on-screen displacement (stationary/slow track or
+                    // tiny fallback theta/deltaR). In that case render the line
+                    // and box without dots, avoiding division by zero. The
+                    // box's θ/Δr readouts remain trail-derived and may disagree
+                    // with a stationary track projection. In the
                     // degenerate case the line falls back to `here` -> `there`
                     // (the clamped 45 s projection). The box shows the θ
                     // bearing and Δr range rates, not this projected point.
@@ -564,7 +582,7 @@ export default function RadarScopePanel({
                       const ux = dx / trueLength
                       const uy = dy / trueLength
                       // Indicator start: `here` pushed out past the selection
-                      // ring, along the same direction as the true vector, so
+                      // ring, along the same projected direction, so
                       // the near end of the line and dot1 sit clear of the
                       // ring instead of overlapping it.
                       const startX = here.x + ux * RING_CLEARANCE_PX
@@ -586,7 +604,7 @@ export default function RadarScopePanel({
                     // and dots previously used two different endpoints and
                     // visibly diverged. In the degenerate case (no
                     // indicator), the line falls back to `here` -> `there`,
-                    // consistent with the box's θ/Δr readout.
+                    // independently of the box's trail-derived θ/Δr readout.
                     const lineStart = indicator ? indicator.start : here
                     const lineEnd = indicator ? indicator.dot3 : there
                     const ghosts = indicator ? (

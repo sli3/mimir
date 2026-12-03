@@ -615,7 +615,10 @@ class TestAdsbSubscriber:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Log cumulative counts on cadence, including idle iterations."""
+        """Log plain cumulative counts on cadence and preserve broadcasts."""
+        monkeypatch.setattr(
+            "modules.adsb.subscriber._stats_colour_enabled", lambda: False,
+        )
         broadcasts: list[AdsbMessage] = []
         scan_results: list[AdsbMessage] = []
         sub = AdsbSubscriber(
@@ -681,3 +684,66 @@ class TestAdsbSubscriber:
         assert isinstance(msg.bearing_deg, float)
         assert msg.delta_r_deg_per_sec is None  # Bearing rate in degrees/s.
         assert isinstance(msg.range_nm, float) and msg.range_nm > 0.0
+
+    @pytest.mark.parametrize(
+        ("is_tty", "no_colour", "coloured"),
+        [
+            (False, None, False),
+            (False, "", False),
+            (True, None, True),
+            (True, "", True),
+            (True, "1", False),
+            (True, "0", False),
+        ],
+    )
+    def test_stats_colour_respects_terminal_and_no_color(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        is_tty: bool,
+        no_colour: str | None,
+        coloured: bool,
+    ) -> None:
+        """Choose ANSI emphasis at log time without relying on pytest's TTY."""
+        sub = AdsbSubscriber(broadcast_fn=MagicMock())
+        sub._decoder.stats = MagicMock(return_value={"frames_in": 2})
+        sub._iq_chunks = 3
+        sub._candidate_frames = 4
+        sub._last_stats_ts = 0.0
+        now = STATS_LOG_INTERVAL_SEC
+        sub._last_harvest_ts = now
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.time",
+            SimpleNamespace(monotonic=lambda: now),
+        )
+        # Configure both inputs after construction to check the live policy.
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.sys.stderr.isatty", lambda: is_tty,
+        )
+        if no_colour is None:
+            monkeypatch.delenv("NO_COLOR", raising=False)
+        else:
+            monkeypatch.setenv("NO_COLOR", no_colour)
+
+        def finish_iteration(timeout: float) -> None:
+            """Finish one idle decode iteration after its stats have logged."""
+            sub._running = False
+            raise queue.Empty
+
+        sub._queue.get = MagicMock(side_effect=finish_iteration)
+        sub._running = True
+        with caplog.at_level(logging.INFO, logger="modules.adsb.subscriber"):
+            sub._decode_loop()
+
+        records = [
+            record for record in caplog.records
+            if "ADS-B stats:" in record.getMessage()
+        ]
+        assert len(records) == 1
+        plain = (
+            "ADS-B stats: iq_chunks=3 candidate_frames=4 "
+            "decoder={'frames_in': 2}"
+        )
+        expected = "\033[1;96m" + plain + "\033[0m" if coloured else plain
+        assert records[0].getMessage() == expected
+        assert records[0].args == (3, 4, {"frames_in": 2})

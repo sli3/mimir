@@ -4,6 +4,8 @@ import {
   PREDICTION_HORIZON_SEC,
   derivePredictionVector,
   projectPosition,
+  projectFromTrack,
+  predictPosition,
 } from '../utils/pathPrediction.js'
 
 describe('PREDICTION_HORIZON_SEC', () => {
@@ -12,7 +14,7 @@ describe('PREDICTION_HORIZON_SEC', () => {
   })
 
   // Phase 59 (TD-59-1): RadarScopePanel.jsx projects the selected aircraft
-  // PREDICTION_HORIZON_SEC (45 s) ahead (projectPosition -> proj -> there).
+  // PREDICTION_HORIZON_SEC (45 s) ahead (predictPosition -> proj -> there).
   // This supplies only the direction of its fixed-length dashed line and
   // ghost dots. Neither is drawn at the 45 s position, and no DOM attribute
   // carries the horizon value.
@@ -239,5 +241,104 @@ describe('projectPosition', () => {
       expect(p.bearing_deg).toBeGreaterThanOrEqual(0)
       expect(p.bearing_deg).toBeLessThan(360)
     }
+  })
+})
+
+describe('projectFromTrack', () => {
+  it('moves due north by groundspeed times the horizon in hours', () => {
+    const projected = projectFromTrack(0, 10, 0, 120, 60)
+    expect(projected.bearing_deg).toBeCloseTo(0, 10)
+    expect(projected.range_nm).toBeCloseTo(12, 10)
+  })
+
+  it('moves due east while retaining the initial north offset', () => {
+    // Start 3 NM north and travel 4 NM east: a 3-4-5 triangle.
+    const projected = projectFromTrack(0, 3, 90, 240, 60)
+    expect(projected.bearing_deg).toBeCloseTo(53.1301023542, 8)
+    expect(projected.range_nm).toBeCloseTo(5, 10)
+  })
+
+  it('continues past the receiver instead of clamping a crossing to zero range', () => {
+    const projected = projectFromTrack(0, 1, 180, 160, 45)
+    expect(projected.bearing_deg).toBeCloseTo(180, 10)
+    expect(projected.range_nm).toBeCloseTo(1, 10)
+  })
+
+  it('keeps zero groundspeed stationary', () => {
+    const projected = projectFromTrack(322, 1.3, 50, 0, 45)
+    expect(projected.bearing_deg).toBeCloseTo(322, 10)
+    expect(projected.range_nm).toBeCloseTo(1.3, 10)
+  })
+
+  it('preserves the input bearing when the projected range is zero', () => {
+    expect(projectFromTrack(123, 0, 50, 0, 45))
+      .toEqual({ bearing_deg: 123, range_nm: 0 })
+  })
+
+  it.each([-90, 270, 630])('normalises track %s into a west bearing', (track) => {
+    const projected = projectFromTrack(0, 0, track, 80, 45)
+    expect(projected.bearing_deg).toBeCloseTo(270, 10)
+    expect(projected.bearing_deg).toBeGreaterThanOrEqual(0)
+    expect(projected.bearing_deg).toBeLessThan(360)
+    expect(projected.range_nm).toBeCloseTo(1, 10)
+  })
+
+  it.each([null, undefined, NaN, Infinity, -Infinity, '10'])(
+    'rejects invalid input %s in every argument', (invalid) => {
+      for (let index = 0; index < 5; index++) {
+        const inputs = [45, 10, 90, 120, 45]
+        inputs[index] = invalid
+        expect(projectFromTrack(...inputs)).toBeNull()
+      }
+    },
+  )
+
+  it('rejects negative groundspeed', () => {
+    expect(projectFromTrack(45, 10, 90, -1, 45)).toBeNull()
+  })
+})
+
+describe('predictPosition', () => {
+  const vector = { thetaDegPerSec: 2, deltaRNmPerSec: -0.1 }
+  const aircraft = { bearing_deg: 0, range_nm: 3, track: 90, groundspeed: 240 }
+
+  it('prefers aircraft track and groundspeed over the polar vector', () => {
+    const projected = predictPosition(aircraft, vector, 60)
+    expect(projected.bearing_deg).toBeCloseTo(53.1301023542, 8)
+    expect(projected.range_nm).toBeCloseTo(5, 10)
+    expect(projected).not.toEqual(projectPosition(0, 3, 2, -0.1, 60))
+  })
+
+  it('can use track and groundspeed without a fallback vector', () => {
+    expect(predictPosition(aircraft, null, 60))
+      .toEqual(projectFromTrack(0, 3, 90, 240, 60))
+  })
+
+  it('keeps zero groundspeed stationary even when trail rates indicate motion', () => {
+    const projected = predictPosition({ ...aircraft, groundspeed: 0 }, vector, 45)
+    expect(projected.bearing_deg).toBeCloseTo(0, 10)
+    expect(projected.range_nm).toBeCloseTo(3, 10)
+  })
+
+  it.each([
+    { track: null, groundspeed: 240 },
+    { groundspeed: 240 },
+    { track: 90, groundspeed: null },
+    { track: 90 },
+    { track: NaN, groundspeed: 240 },
+    { track: 90, groundspeed: Infinity },
+  ])('falls back to polar rates for unavailable motion data %j', (motion) => {
+    expect(predictPosition({ bearing_deg: 0, range_nm: 3, ...motion }, vector, 45))
+      .toEqual(projectPosition(0, 3, 2, -0.1, 45))
+  })
+
+  it('returns null when neither projection applies', () => {
+    expect(predictPosition({ bearing_deg: 0, range_nm: 3 }, null, 45)).toBeNull()
+    expect(predictPosition({ ...aircraft, track: null }, undefined, 45)).toBeNull()
+    expect(predictPosition(null, vector, 45)).toBeNull()
+  })
+
+  it('rejects negative groundspeed rather than falling back to polar rates', () => {
+    expect(predictPosition({ ...aircraft, groundspeed: -1 }, vector, 45)).toBeNull()
   })
 })

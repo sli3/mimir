@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
 
 import PathPredictionPanel from '../components/PathPredictionPanel.jsx'
 
@@ -101,6 +101,44 @@ describe('PathPredictionPanel', () => {
   })
 
   describe('physics state (2+ trail points)', () => {
+    it('sends a track-based projected point while retaining trail-derived reasoning rates', async () => {
+      // The trail implies a turning, closing vector, while current motion is
+      // due east. The reasoning request must carry both distinct quantities.
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({ status: 'ok', verdict: 'Track projection received', confidence: 'low', notes: '' }),
+      })
+      const view = render(
+        <PathPredictionPanel
+          adsbAircraft={{ ABC123: makeAc({ bearing_deg: 0, range_nm: 3, track: 90, groundspeed: 320 }) }}
+          selectedIcao="ABC123"
+          trailsRef={makeTrailsRef({
+            ABC123: [
+              { bearing_deg: 40, range_nm: 15, ts: 0 },
+              { bearing_deg: 60, range_nm: 10, ts: 10000 },
+            ],
+          })}
+        />
+      )
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'Analyse path with LLM' }))
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+        const [url, request] = fetchSpy.mock.calls[0]
+        expect(url).toBe('/api/radar/reason')
+        const payload = JSON.parse(request.body)
+        // 320 knots over 45 s travels 4 NM east from 3 NM north.
+        expect(payload.projected_bearing_deg).toBeCloseTo(53.1301023542, 8)
+        expect(payload.projected_range_nm).toBeCloseTo(5, 10)
+        expect(payload.theta_deg_per_sec).toBe(2)
+        expect(payload.delta_r_nm_per_sec).toBe(-0.5)
+        expect(payload.trail_length).toBe(2)
+        expect(await screen.findByText('Track projection received')).toBeInTheDocument()
+      } finally {
+        view.unmount()
+        fetchSpy.mockRestore()
+      }
+    })
+
     it('does not render the orphan physics readout (replaced by scope box for selected aircraft)', () => {
       // Phase 58-FIX: the standalone θ/Δr readout was removed from this
       // panel — its data now lives in the floating scope box on the

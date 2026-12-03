@@ -1,12 +1,10 @@
 /**
  * Physics-only path prediction helpers for the /radar page (Phase 52).
  *
- * Given an aircraft's stored trail history (bearing/range fixes, oldest
- * first), derive a constant-rate motion vector and linearly extrapolate
- * the aircraft's position a fixed horizon into the future. This is a
- * dead-reckoning estimate ONLY: it assumes constant bearing rate and
- * constant range rate, which is a rough approximation for real aircraft
- * but adequate for a short-horizon visual aid.
+ * Project an aircraft's position using its own track and groundspeed when
+ * available. Trail history (bearing/range fixes, oldest first) supplies
+ * bearing/range-rate readouts and the fallback polar projection. These
+ * dead-reckoning estimates assume constant motion over a short horizon.
  *
  * TIMESTAMP UNITS (load-bearing): every history[].ts value in this
  * module is epoch MILLISECONDS, as produced by utils/parseFrameTs.js
@@ -28,6 +26,8 @@ export const PREDICTION_HORIZON_SEC = 45
 
 /**
  * Derive a constant-rate motion vector from a trail history.
+ * Supplies the rate readouts, glyph and anomaly flags, plus the fallback
+ * projection when the aircraft's own track or groundspeed is unavailable.
  *
  * Uses the OLDEST and NEWEST stored fixes (not the last two): a longer
  * trail averages out per-fix jitter instead of tracking only the most
@@ -85,7 +85,8 @@ export function derivePredictionVector(history) {
 
 /**
  * Linearly extrapolate a (bearing, range) position by a constant-rate
- * motion vector over a horizon.
+ * motion vector over a horizon. This polar fallback is used when the
+ * aircraft's own track or groundspeed is unavailable.
  *
  * The projected bearing is normalised into [0, 360) so wraparound at
  * the 360/0 axis produces a valid bearing (e.g. 350 + 20 = 370 -> 10,
@@ -112,4 +113,58 @@ export function projectPosition(
   const bearingDeg = ((bearing % 360) + 360) % 360
   const rangeNm = Math.max(0, currentRangeNm + deltaRNmPerSec * horizonSec)
   return { bearing_deg: bearingDeg, range_nm: rangeNm }
+}
+
+/**
+ * Project constant track/groundspeed in receiver-relative east/north NM.
+ * The flat-earth approximation is adequate within the 40 NM display range.
+ * At the receiver itself, keep the input bearing because direction is undefined.
+ *
+ * @param {number} bearingDeg Current bearing, clockwise from north
+ * @param {number} rangeNm Current range in nautical miles
+ * @param {number} trackDeg Aircraft track, clockwise from north
+ * @param {number} groundspeedKt Aircraft groundspeed in knots (NM/hour)
+ * @param {number} horizonSec Projection horizon in seconds
+ * @returns {{bearing_deg: number, range_nm: number}|null} Projected position,
+ *   or null for non-finite inputs or negative groundspeed
+ */
+export function projectFromTrack(bearingDeg, rangeNm, trackDeg, groundspeedKt, horizonSec) {
+  if (![bearingDeg, rangeNm, trackDeg, groundspeedKt, horizonSec].every(Number.isFinite)
+    || groundspeedKt < 0) return null
+
+  const bearingRad = bearingDeg * Math.PI / 180
+  const trackRad = trackDeg * Math.PI / 180
+  const distanceNm = groundspeedKt * horizonSec / 3600
+  const x = rangeNm * Math.sin(bearingRad) + distanceNm * Math.sin(trackRad)
+  const y = rangeNm * Math.cos(bearingRad) + distanceNm * Math.cos(trackRad)
+  const range = Math.hypot(x, y)
+  const bearing = range === 0
+    ? bearingDeg
+    : ((Math.atan2(x, y) * 180 / Math.PI) % 360 + 360) % 360
+  return { bearing_deg: bearing, range_nm: range }
+}
+
+/**
+ * Prefer aircraft track/groundspeed, falling back to a trail-derived vector.
+ * Zero groundspeed intentionally projects a stationary aircraft, so the
+ * trail-derived θ/Δr readouts can disagree with the direction indicator.
+ * Callers retain their two-fix gate even when track/groundspeed are available.
+ *
+ * @param {Object} ac Aircraft record with bearing_deg, range_nm, track, groundspeed
+ * @param {{thetaDegPerSec: number, deltaRNmPerSec: number}|null} vector Trail rates
+ * @param {number} horizonSec Projection horizon in seconds
+ * @returns {{bearing_deg: number, range_nm: number}|null} Projected position,
+ *   or null when neither projection applies
+ */
+export function predictPosition(ac, vector, horizonSec) {
+  if (!ac) return null
+  if (Number.isFinite(ac.track) && Number.isFinite(ac.groundspeed)) {
+    return projectFromTrack(ac.bearing_deg, ac.range_nm, ac.track, ac.groundspeed, horizonSec)
+  }
+  if (!vector || ![
+    ac.bearing_deg, ac.range_nm, vector.thetaDegPerSec, vector.deltaRNmPerSec, horizonSec,
+  ].every(Number.isFinite)) return null
+  return projectPosition(
+    ac.bearing_deg, ac.range_nm, vector.thetaDegPerSec, vector.deltaRNmPerSec, horizonSec,
+  )
 }

@@ -2,14 +2,17 @@
 
 Receives raw IQ chunks from ScanRunner, demodulates and decodes them
 in a background daemon thread, and broadcasts decoded aircraft messages.
-Cumulative chunk, candidate frame and decoder counts are logged periodically.
+Cumulative chunk, candidate frame and decoder counts are logged periodically,
+with bold cyan emphasis on a colour-enabled stderr terminal.
 
 Legal: passive receive only.  Radiocommunications Act 1992 (Cth).
 Jurisdiction: AU / SA.  Authority: ACMA.
 """
 
 import logging
+import os
 import queue
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -26,6 +29,11 @@ from modules.adsb.decoder import FLUSH_INTERVAL_SEC, AdsbDecoder
 from modules.adsb.bearing_tracker import BearingTracker
 
 logger = logging.getLogger(__name__)
+
+
+def _stats_colour_enabled() -> bool:
+    """Check stderr and NO_COLOR at log time before adding ANSI emphasis."""
+    return sys.stderr.isatty() and not os.environ.get("NO_COLOR")
 
 
 class AdsbSubscriber:
@@ -125,6 +133,8 @@ class AdsbSubscriber:
         bypasses the LLM pipeline (confidence = 1.0).
         Counts dequeued IQ chunks and demodulated candidate frames, and logs
         those totals with decoder statistics on a monotonic 60 s cadence.
+        Stats use bold cyan only on a stderr TTY with NO_COLOR unset or empty;
+        the terminal and environment are checked for each stats log.
         Frames receive decode times from the decoder, not capture times.
         """
         while self._running:
@@ -138,8 +148,13 @@ class AdsbSubscriber:
                 # retries on the FLUSH_INTERVAL_SEC cadence, not every iteration.
                 self._last_harvest_ts = now
             if now - self._last_stats_ts >= STATS_LOG_INTERVAL_SEC:
+                stats_message = (
+                    "ADS-B stats: iq_chunks=%d candidate_frames=%d decoder=%s"
+                )
+                if _stats_colour_enabled():
+                    stats_message = "\033[1;96m" + stats_message + "\033[0m"
                 logger.info(
-                    "ADS-B stats: iq_chunks=%d candidate_frames=%d decoder=%s",
+                    stats_message,
                     self._iq_chunks,
                     self._candidate_frames,
                     self._decoder.stats(),

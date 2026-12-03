@@ -3,7 +3,7 @@ import { isValidContact } from './radar/projection.js'
 import {
   PREDICTION_HORIZON_SEC,
   derivePredictionVector,
-  projectPosition,
+  predictPosition,
 } from '../utils/pathPrediction.js'
 import LlmReasoningPanel from './LlmReasoningPanel.jsx'
 import PredictionGlyph from './PredictionGlyph.jsx'
@@ -29,6 +29,8 @@ const HIGH_TURN_RATE_DEG_PER_SEC = 3.0
  * anomaly thresholds and the LLM payload stay shared with their existing
  * contracts. thetaDegPerSec is BEARING rate in °/s; deltaRNmPerSec is RANGE
  * rate in nm/s. Only the bearing rate drives the high-turn-rate flag.
+ * The projected point uses aircraft track/groundspeed where available,
+ * with those trail-derived rates retained as the polar fallback.
  * Passive receive display only; requests belong to LlmReasoningPanel.
  *
  * @param {Object} adsbAircraft - Map of ICAO address to aircraft state
@@ -50,9 +52,8 @@ export default function PathPredictionPanel({
   const selected = selectedIcao ? (acMap[selectedIcao] ?? null) : null
 
   const prediction = useMemo(() => {
-    // Guard invalid (passthrough) frames here too: projectPosition on a
-    // null bearing would produce NaN. The render path below also checks
-    // isValidContact, but the memo should never compute garbage.
+    // Guard invalid (passthrough) frames before predicting. The render path
+    // below also checks isValidContact, but the memo needs a valid origin too.
     if (!selected || !isValidContact(selected, maxRangeNm)) return null
     // PathPredictionPanel MUST NOT mutate trailsRef; RadarScopePanel is
     // the sole writer. This component only ever reads the Map, so no
@@ -62,16 +63,10 @@ export default function PathPredictionPanel({
     const history = trailsRef?.current?.get(selectedIcao)
     const vector = derivePredictionVector(history)
     if (!vector) return { history, vector: null, projected: null }
-    // Project from the aircraft's CURRENT reported position (this
-    // frame's bearing/range), not the last trail point: the trail's
-    // newest fix can lag the live frame by one update.
-    const projected = projectPosition(
-      selected.bearing_deg,
-      selected.range_nm,
-      vector.thetaDegPerSec,
-      vector.deltaRNmPerSec,
-      PREDICTION_HORIZON_SEC,
-    )
+    // Project from the current position using track/groundspeed when present.
+    // Trail rates remain the fallback and still feed the reasoning payload,
+    // glyph and high-turn-rate flag, even for a stationary track projection.
+    const projected = predictPosition(selected, vector, PREDICTION_HORIZON_SEC)
     return { history, vector, projected }
   }, [selectedIcao, adsbAircraft]) // eslint-disable-line react-hooks/exhaustive-deps
   // trailsRef is a stable ref; including it would not change memo hits.
