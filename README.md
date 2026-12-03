@@ -161,7 +161,7 @@ The dashboard displays offline status in the AI Reasoning panel (amber "LLM OFFL
 To verify the live pipeline is emitting events correctly (requires `scan.py` running):
 
 ```bash
-./mimir tool diagnose_live --duration 60 --url http://localhost:5000
+./mimir tool offline live-check --duration 60 --url http://localhost:5000
 ```
 
 Output shows live `[spectrum_update]` and `[scan_result]` events per band,
@@ -191,20 +191,20 @@ only a quick-glance summary — update `docs/ROADMAP.md` first, then sync this b
 
 ## Diagnostic Tools
 
-Mimir ships with standalone tools in `tools/`. Run them with the launcher, `./mimir tool <name> [options]`; `./mimir tool` lists them. The live-capture tools below need an SDR plugged in with an antenna attached; `replay_capture.py` works on saved files only and needs no hardware.
+Mimir ships with standalone tools in `tools/`. Run them with the launcher, `./mimir tool <name> [options]`; `./mimir tool` lists them. The commands are grouped as `capture`, `diagnose`, `offline` and `vectors`; the old script names still run as wrappers that print the new command. The live-capture tools below need an SDR plugged in with an antenna attached; `offline replay` works on saved files only and needs no hardware.
 
 All tools are receive-only. No transmission occurs. Jurisdiction: AU/SA — Radiocommunications Act 1992 (Cth).
 
 ---
 
-### `tools/diagnose_fingerprints.py`
+### `./mimir tool diagnose fingerprints`
 
 **What it does:** Captures live IQ samples from the HackRF across four frequency bands and prints the raw feature fingerprint for each — peak power, SNR, spectral flatness, bandwidth estimate, and occupied bins. This is the fastest way to confirm the capture and feature extraction pipeline is working end-to-end and to see what Mimir is actually measuring.
 
 **When to use it:** First thing after a fresh setup, after any changes to `core/pipeline/`, or whenever you want to see what the raw numbers look like for a given frequency.
 
 ```bash
-./mimir tool diagnose_fingerprints
+./mimir tool diagnose fingerprints
 ```
 
 Output: a table of feature values printed to stdout for each band — FM broadcast (98.9 MHz), ADS-B (1090 MHz), Aviation VHF (127 MHz), and a noise floor reference (433 MHz).
@@ -213,7 +213,7 @@ Output: a table of feature values printed to stdout for each band — FM broadca
 
 ---
 
-### `tools/diagnose_threshold.py`
+### `./mimir tool diagnose threshold`
 
 **What it does:** Captures live IQ samples from each AU-legal Mimir band and sweeps through a range of `SIGNAL_THRESHOLD_DB` values (the dB level above the noise floor that counts as "a signal is present"). For each band and each threshold value it prints the resulting occupied bandwidth and bin count. At the end it recommends the per-band threshold value that produces a bandwidth closest to the expected width for that signal type.
 
@@ -221,13 +221,13 @@ Output: a table of feature values printed to stdout for each band — FM broadca
 
 ```bash
 # Sweep all six bands
-./mimir tool diagnose_threshold
+./mimir tool diagnose threshold
 
 # Sweep a single band
-./mimir tool diagnose_threshold --band adsb
+./mimir tool diagnose threshold --band adsb
 
 # Sweep with the Pluto instead of the HackRF
-./mimir tool diagnose_threshold --device pluto --band ism
+./mimir tool diagnose threshold --device pluto --band ism
 ```
 
 Valid `--band` values with the default `--device hackrf`: `fm_broadcast`, `aviation`, `acars`, `aprs`, `ism`, `adsb`. With `--device pluto`: `ism` and `adsb` only.
@@ -238,7 +238,7 @@ Output: per-band tables of threshold → bandwidth → bins, a recommended value
 
 ---
 
-### `tools/calibrate_thresholds.py`
+### `./mimir tool capture calibrate`
 
 **What it does:** The full calibration workflow. At startup you select your connected
 antenna (telescopic whip, V-dipole, or spiral discone); only bands within that
@@ -262,7 +262,7 @@ returned by ChromaDB seem off. Run it, then update the `STRONG_MATCH`,
 with the printed recommendations.
 
 ```bash
-./mimir tool calibrate_thresholds
+./mimir tool capture calibrate
 ```
 
 Output: antenna selection prompt, per-band captures (with warnings for ADS-B, ACARS,
@@ -276,7 +276,7 @@ always match the live dashboard configuration.
 
 ---
 
-### `tools/capture_to_vectorstore.py`
+### `./mimir tool capture store`
 
 **What it does:** Captures live IQ samples from the HackRF across AU-legal receive
 bands, computes spectral fingerprints, converts them to embeddings, and stores them
@@ -291,26 +291,26 @@ aircraft or vessel signals to produce meaningful vectors.
 
 **When to use it:** After reseeding the vector store, after hardware changes (antenna
 swap, gain adjustment), or whenever you want to deliberately add fresh live vectors
-to the production store. Run `tools/calibrate_thresholds.py` afterwards to recompute
+to the production store. Run `./mimir tool capture calibrate` afterwards to recompute
 distance thresholds.
 
 ```bash
 # Capture all bands for the connected antenna
-./mimir tool capture_to_vectorstore
+./mimir tool capture store
 
 # Wipe existing vectors before capturing (destructive -- all previous embeddings lost)
-./mimir tool capture_to_vectorstore --wipe
+./mimir tool capture store --wipe
 ```
 
 > **Important:** Stop `scan.py` before running this tool. Both processes write to
 > `data/vectorstore/` and concurrent access may cause SQLite lock errors.
 
  Output: antenna selection prompt, per-band captures with progress and SNR margin
-readings, summary of records stored, and a reminder to run `calibrate_thresholds.py`.
+readings, summary of records stored, and a reminder to run `capture calibrate`.
 
 ---
 
-### `tools/replay_capture.py`
+### `./mimir tool offline replay`
 
 **What it does:** Replays a saved SigMF capture (one-shot from the manual capture button or Record-mode from a recording session) through the fingerprint pipeline and compares the replayed measurements against the fingerprint saved at capture time. This is an offline calibration/diagnostic tool that answers "would this capture measure the same under the current band configuration?" without touching any hardware.
 
@@ -318,13 +318,13 @@ readings, summary of records stored, and a reminder to run `calibrate_thresholds
 
 ```bash
 # Replay a capture with default tolerance (0.1 dB)
-./mimir tool replay_capture data/captures/capture_98000000hz_20260819_120000.sigmf-meta
+./mimir tool offline replay data/captures/capture_98000000hz_20260819_120000.sigmf-meta
 
 # Replay with a different tolerance
-./mimir tool replay_capture path/to/capture.sigmf-data --tolerance-db 0.25
+./mimir tool offline replay path/to/capture.sigmf-data --tolerance-db 0.25
 
 # Save the structured result to JSON
-./mimir tool replay_capture path/to/capture.sigmf-meta --json result.json
+./mimir tool offline replay path/to/capture.sigmf-meta --json result.json
 ```
 
 Output: file metadata (frequency, sample rate, device profile), band resolution (which band profile matched, whether exact or nearest), per-chunk comparison (saved vs replayed fingerprint values with per-field match/mismatch), and a summary of matched/mismatched chunks.
@@ -337,10 +337,10 @@ Output: file metadata (frequency, sample rate, device profile), band resolution 
 
 If you are setting up Mimir for the first time, or tuning it after a hardware change, run the tools in this order:
 
-1. `diagnose_fingerprints.py` — confirm the pipeline is alive and producing numbers
-2. `diagnose_threshold.py` — find the right `SIGNAL_THRESHOLD_DB` for your setup
-3. `calibrate_thresholds.py` — derive LLM classifier distance thresholds from real captures
-4. `capture_to_vectorstore.py` — seed the production vector store with live captures (stop `scan.py` first)
+1. `diagnose fingerprints` — confirm the pipeline is alive and producing numbers
+2. `diagnose threshold` — find the right `SIGNAL_THRESHOLD_DB` for your setup
+3. `capture calibrate` — derive LLM classifier distance thresholds from real captures
+4. `capture store` — seed the production vector store with live captures (stop `scan.py` first)
 
 ---
 
@@ -391,7 +391,7 @@ Demo mode replays saved SigMF captures through the classifier pipeline with cach
 
 The launcher runs `env PYTHONPATH=. .venv-scan/bin/python -s scan.py --demo --demo-files <file>`. With no file it picks the capture whose `data/demo_cache/<stem>.json` is newest and whose `.sigmf-meta` and `.sigmf-data` both exist.
 
-- The cache `data/demo_cache/<stem>.json` must exist (named after the first `--demo-files` file); `--demo-cache` points at a different one. `tools/generate_demo_cache.py` builds cache files.
+- The cache `data/demo_cache/<stem>.json` must exist (named after the first `--demo-files` file); `--demo-cache` points at a different one. `./mimir tool offline demo-cache` builds cache files.
 - `--demo-files-adsb` optionally names a 2 MSa/s, 1090 MHz capture to feed the ADS-B decoder.
 - `--demo` cannot be combined with `--device`.
 
@@ -456,7 +456,7 @@ Over time, ChromaDB builds up a library of known signal types for your specific 
 
 If you swap antennas, change gain settings in `config/mimir.yaml`, or move the hardware to a new location, the existing calibration thresholds may no longer be optimal. Run the diagnostic tool sequence (see above) to re-derive them.
 
-The production vector store (`data/vectorstore/`) does not need to be cleared — it accumulates captures across calibration cycles. Only the calibration store (`data/calibration_vectorstore/`) is overwritten each time `calibrate_thresholds.py` runs.
+The production vector store (`data/vectorstore/`) does not need to be cleared — it accumulates captures across calibration cycles. Only the calibration store (`data/calibration_vectorstore/`) is overwritten each time `capture calibrate` runs.
 
 ---
 
@@ -514,19 +514,12 @@ mimir/
 │   ├── server.py                      ← Flask + Socket.IO server
 │   └── static/                        ← Vite build output (generated)
 ├── tools/
-│   ├── calibrate_thresholds.py        ← ChromaDB threshold calibration
-│   ├── capture_to_vectorstore.py      ← Live capture → production vector store
-│   ├── compare_decode_rate.py         ← HackRF vs Pluto ADS-B decode-rate comparison
-│   ├── delete_low_snr.py              ← Compatibility wrapper for vectors snr
-│   ├── diagnose_fingerprints.py       ← Fingerprint diagnostics
-│   ├── diagnose_live.py               ← Live pipeline diagnostic (CLI)
-│   ├── diagnose_pluto_gain.py         ← Pluto gain calibration diagnostic
-│   ├── diagnose_threshold.py          ← Threshold diagnostics
-│   ├── generate_demo_cache.py         ← Demo-mode LLM response cache
-│   ├── inspect_snr.py                 ← Compatibility wrapper for vectors snr
-│   ├── purge_noise_vectors.py         ← Compatibility wrapper for vectors purge-noise
-│   ├── replay_capture.py              ← Replay a saved SigMF capture (no hardware)
+│   ├── capture/                       ← Opens the SDR: calibrate, store
+│   ├── diagnose/                      ← Opens the SDR: threshold, gain, fingerprints, decode-rate
+│   ├── offline/                       ← No SDR: replay, demo-cache, live-check
 │   ├── vectors/                       ← Vector store maintenance: snr, purge-noise; never opens the SDR
+│   ├── _console.py                    ← Shared console look for the tools
+│   ├── <old script name>.py           ← Compatibility wrappers that print the new command
 │   └── archive/                       ← Archived tools, including seed_chromadb.py
 ├── config/
 │   └── mimir.yaml                     ← Runtime configuration
@@ -536,7 +529,7 @@ mimir/
 │   ├── llm/
 │   ├── dashboard/
 │   └── tools/
-│       └── test_diagnose_live.py      ← 34 tests
+│       └── test_offline_live_check.py ← 34 tests
 └── docs/
     ├── au-legal-reference.md
     └── ROADMAP.md
