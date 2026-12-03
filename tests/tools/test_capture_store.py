@@ -1000,30 +1000,30 @@ def test_pluto_setup_errors_render_boxes(
     console_capture: dict, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str], problem: str,
 ) -> None:
-    """Box each Pluto configuration error without opening a device."""
-    from dashboard import shared_state
+    """Box errors in core band configuration without opening a device."""
+    from core.config import bands
 
     console_capture["args"].device = "pluto"
     if problem == "missing_profiles":
-        monkeypatch.delattr(shared_state, "PLUTO_BAND_PROFILES")
+        monkeypatch.delattr(bands, "PLUTO_BAND_PROFILES")
         expected = "PLUTO_BAND_PROFILES does not exist yet"
     elif problem == "unsupported":
         monkeypatch.setattr(
-            shared_state, "band_supported_by_device",
+            bands, "band_supported_by_device",
             lambda _key, _device: False,
         )
         monkeypatch.setattr(
-            shared_state, "PLUTO_BAND_PROFILES",
+            bands, "PLUTO_BAND_PROFILES",
             {"ism": {"reason": "uncalibrated test band"}},
         )
         expected = "Pluto does not support 'ism'"
     else:
         monkeypatch.setattr(
-            shared_state, "band_supported_by_device",
+            bands, "band_supported_by_device",
             lambda _key, _device: True,
         )
         monkeypatch.setattr(
-            shared_state, "PLUTO_BAND_PROFILES", {"ism": {}},
+            bands, "PLUTO_BAND_PROFILES", {"ism": {}},
         )
         expected = "missing 'gain_db' or 'signal_threshold_db'"
     with pytest.raises(SystemExit) as error:

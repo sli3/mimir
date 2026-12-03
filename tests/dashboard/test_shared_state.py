@@ -407,10 +407,10 @@ class TestResolveBandProfile:
         self, monkeypatch, caplog
     ):
         """A Pluto-supported band missing an overlay key is a configuration
-        error: the helper logs a warning and falls back to BAND_PROFILES
-        rather than raising on the live hot path."""
+        error: the core.config.bands helper logs a warning and falls back to
+        BAND_PROFILES rather than raising on the live hot path."""
         monkeypatch.delitem(PLUTO_BAND_PROFILES["ism"], "gain_db")
-        with caplog.at_level(logging.WARNING, logger="dashboard.shared_state"):
+        with caplog.at_level(logging.WARNING, logger="core.config.bands"):
             resolved = resolve_band_profile("ism", "plutosdr")
         assert any(
             "gain_db" in record.message and "ism" in record.message

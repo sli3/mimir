@@ -8,10 +8,10 @@ import argparse
 from core.pipeline.capture import capture_iq
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
-from dashboard.shared_state import BAND_PROFILES
+from core.config.bands import BAND_PROFILES
 
 # Gain values (except noise_floor) are read live from
-# dashboard.shared_state.BAND_PROFILES so diagnostic captures use the same
+# core.config.bands.BAND_PROFILES so diagnostic captures use the same
 # gains as the live dashboard. signal_threshold_db is also read from
 # BAND_PROFILES so the fingerprint output reflects live settings.
 # noise_floor uses moderate gain (16/20) for diagnostic visibility and is

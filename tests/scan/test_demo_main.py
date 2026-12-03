@@ -31,6 +31,7 @@ from core.pipeline.capture import save_capture
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
 from dashboard.shared_state import BAND_PROFILES
+from dashboard.server import record_hw_error
 from scan import _find_adsb_demo_file, _first_capture_frequency_hz, main
 
 
@@ -409,7 +410,7 @@ class TestDemoBranch:
     def test_demo_branch_skips_hardware_and_non_adsb_subscribers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An FM main skips hardware and decoders despite an ADS-B default."""
+        """FM demo skips hardware and decoders and injects error accounting."""
         meta_path = _build_one_shot(tmp_path)
         cache_path = tmp_path / "demo_cache.json"
         _write_cache(cache_path)
@@ -467,6 +468,7 @@ class TestDemoBranch:
         mock_demo_classifier.assert_called_once()
         mock_demo_producer.assert_called_once()
         mock_scanner.return_value.start_ai_only.assert_called_once()
+        assert mock_scanner.call_args.kwargs["on_hw_error"] is record_hw_error
         mock_start_server.assert_called_once()
 
     @pytest.mark.parametrize("later_adsb", [False, True])

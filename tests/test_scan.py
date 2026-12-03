@@ -15,6 +15,7 @@ import dashboard.shared_state as shared_state
 from core.device.detect import DetectedDevice
 from core.device.hackrf_rx import HackRFReceiver
 from core.device.pluto_rx import PlutoReceiver
+from dashboard.server import record_hw_error
 
 
 def _hackrf_detected() -> DetectedDevice:
@@ -352,7 +353,7 @@ class TestDeviceSelection:
 
     @pytest.fixture(autouse=True)
     def _patch_dependencies(self) -> Iterator[None]:
-        """Mock device selection, shutdown waits and SIGINT registration."""
+        """Mock startup and expose the scanner class for callback assertions."""
         with (
             patch("scan.load_config") as mock_load_config,
             patch("scan.detect_device") as mock_detect_device,
@@ -391,6 +392,7 @@ class TestDeviceSelection:
 
             self.mock_detect_device = mock_detect_device
             self.mock_build_device = mock_build_device
+            self.mock_scan_runner_cls = mock_scan_runner_cls
             self.mock_scan_runner = mock_scan_runner_cls.return_value
             self.mock_scan_runner.wait_stopped.return_value = True
             yield
@@ -426,7 +428,8 @@ class TestDeviceSelection:
         """With no --device and both devices present (mocked detection
         resolving to Pluto), build_device is called with the plutosdr
         driver and helper_process=True. Pluto is the default per the 2026-07-15
-        multi-device decision."""
+        multi-device decision. The scanner receives dashboard error accounting.
+        """
         self._set_detected_driver("plutosdr")
         self.config.frequencies_hz = [915_000_000]
         self._run_main(["scan.py"])
@@ -436,6 +439,10 @@ class TestDeviceSelection:
             vga_gain_db=26.0,
             amp_enable=False,
             helper_process=True,
+        )
+        assert (
+            self.mock_scan_runner_cls.call_args.kwargs["on_hw_error"]
+            is record_hw_error
         )
 
     def test_default_device_selects_hackrf_when_only_hackrf_present(self) -> None:

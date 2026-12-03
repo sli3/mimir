@@ -18,7 +18,7 @@ SignalStore used by the LLM classifier. After adding live vectors, re-run
 Run with ``./mimir tool capture store``. Band cards and summaries
 stay plain when piped; ``--verbose`` adds per-capture details and Mimir logs.
 
-Gain and threshold values are read live from ``dashboard.shared_state`` so
+Gain and threshold values are read live from ``core.config.bands`` so
 they stay in sync with the live dashboard configuration:
   --device hackrf : lna_gain_db, vga_gain_db, signal_threshold_db from
                      BAND_PROFILES.
@@ -27,7 +27,7 @@ they stay in sync with the live dashboard configuration:
                      band, the tool exits with a clear error rather than
                      falling back to a guessed gain value — run
                      ./mimir tool diagnose gain first and add the result
-                     to dashboard/shared_state.py.
+                     to core/config/bands.py.
 
 Legal: Receive-only. Radiocommunications Act 1992 (Cth).
        No transmission. Jurisdiction: AU/SA. Authority: ACMA.
@@ -36,7 +36,7 @@ Legal: Receive-only. Radiocommunications Act 1992 (Cth).
 from core.pipeline.capture import capture_iq, capture_iq_pluto
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
-from dashboard.shared_state import BAND_PROFILES
+from core.config.bands import BAND_PROFILES
 from embeddings.embedder import SpectrumEmbedder
 from embeddings.store import SignalStore
 from llm.classifier import SignalClassifier
@@ -122,7 +122,7 @@ ANTENNA_RECOMMENDATIONS: dict[str, tuple[str, str]] = {
 }
 
 # Per-band capture configuration. Values are read live from
-# dashboard/shared_state.BAND_PROFILES so they stay in sync with the live
+# core.config.bands.BAND_PROFILES so they stay in sync with the live
 # dashboard thresholds and gains.
 CAPTURE_TARGETS: list[dict] = [
     {
@@ -205,8 +205,7 @@ def _build_pluto_targets() -> list[dict]:
     Reuses the freq_hz/sample_rate_hz/num_samples/captures/trace_key values
     already defined in CAPTURE_TARGETS for ISM_LoRa and ADS_B — only the gain
     model changes (combined gain_db instead of split lna/vga). Support is
-    checked via the existing band_supported_by_device() helper (the real
-    source of truth for Pluto band support, per shared_state.py) rather than
+    checked via core.config.bands.band_supported_by_device() rather than
     re-deriving it here. Gain and threshold still come straight from
     PLUTO_BAND_PROFILES, since band_supported_by_device() only returns a
     bool, not the gain values themselves.
@@ -217,17 +216,17 @@ def _build_pluto_targets() -> list[dict]:
             a failure box rather than guessing a gain value.
     """
     try:
-        from dashboard.shared_state import (
+        from core.config.bands import (
             PLUTO_BAND_PROFILES,
             band_supported_by_device,
         )
     except ImportError:
         box("Setup error", [
-            "\nERROR: dashboard.shared_state.PLUTO_BAND_PROFILES does not exist yet.\n"
+            "\nERROR: core.config.bands.PLUTO_BAND_PROFILES does not exist yet.\n"
             "Pluto capture needs calibrated gain values before it can run.\n"
             "Run ./mimir tool diagnose gain, pick gain_db for ISM and ADS-B\n"
             "from the sweep output, and add a PLUTO_BAND_PROFILES dict to\n"
-            "dashboard/shared_state.py (e.g. {'ism': {'gain_db': ..., "
+            "core/config/bands.py (e.g. {'ism': {'gain_db': ..., "
             "'signal_threshold_db': ...}, 'adsb': {...}}).\n",
         ], style=fail)
         raise SystemExit(1)

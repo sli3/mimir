@@ -33,7 +33,7 @@ import logging
 
 from core.pipeline.features import fingerprint_spectrum
 from core.pipeline.fft import compute_psd
-from dashboard.shared_state import resolve_band_profile
+from core.config.bands import resolve_band_profile
 
 logger = logging.getLogger(__name__)
 

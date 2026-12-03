@@ -44,7 +44,7 @@ captures closer to another band, without changing the maths.
 The script stores calibration vectors in a SEPARATE ChromaDB collection at
 "data/calibration_vectorstore" — it does NOT touch data/vectorstore/ (production).
 
-Gain and threshold values are read live from dashboard.shared_state so
+Gain and threshold values are read live from core.config.bands so
 calibration vectors always match the live dashboard configuration:
   --device hackrf : lna_gain_db, vga_gain_db, signal_threshold_db from
                      BAND_PROFILES.
@@ -68,7 +68,7 @@ Legal: Receive-only. Radiocommunications Act 1992 (Cth).
 from core.pipeline.capture import capture_iq, capture_iq_pluto
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
-from dashboard.shared_state import BAND_PROFILES
+from core.config.bands import BAND_PROFILES
 from embeddings.embedder import SpectrumEmbedder
 from embeddings.store import SignalStore
 from tools._console import (
@@ -536,7 +536,7 @@ def _compute_pairwise_distances(
 # SECTION 1 — CALIBRATION_TARGETS config block
 # =============================================================================
 # Gain, signal_threshold_db, and lna/vga values are read live from
-# dashboard.shared_state.BAND_PROFILES so calibration vectors always match
+# core.config.bands.BAND_PROFILES so calibration vectors always match
 # the live dashboard configuration.
 CALIBRATION_TARGETS: list[dict] = [
     {
@@ -649,7 +649,7 @@ def _build_pluto_calibration_targets() -> list[dict]:
     Reuses freq_hz/sample_rate_hz/num_samples/captures/trace_key from the
     existing CALIBRATION_TARGETS entries — only the gain model changes
     (combined gain_db instead of split lna/vga). Support and gain values are
-    checked via band_supported_by_device(), the same helper
+    checked via core.config.bands.band_supported_by_device(), the same helper
     tools/capture/store.py and tools/diagnose/threshold.py use.
 
     Raises:
@@ -658,16 +658,16 @@ def _build_pluto_calibration_targets() -> list[dict]:
             a gain value on the operator's behalf.
     """
     try:
-        from dashboard.shared_state import (
+        from core.config.bands import (
             PLUTO_BAND_PROFILES,
             band_supported_by_device,
         )
     except ImportError:
         print(
-            "\nERROR: dashboard.shared_state.PLUTO_BAND_PROFILES does not exist yet.\n"
+            "\nERROR: core.config.bands.PLUTO_BAND_PROFILES does not exist yet.\n"
             "Pluto calibration needs calibrated gain values first.\n"
             "Run ./mimir tool diagnose gain, pick gain_db for ISM and ADS-B,\n"
-            "and add a PLUTO_BAND_PROFILES dict to dashboard/shared_state.py.\n"
+            "and add a PLUTO_BAND_PROFILES dict to core/config/bands.py.\n"
         )
         raise SystemExit(1)
 

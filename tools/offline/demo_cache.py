@@ -45,7 +45,7 @@ from core.pipeline.replay import (
     _validate_measurement_keys,
     _validate_sequence,
 )
-from dashboard.shared_state import resolve_band_profile
+from core.config.bands import resolve_band_profile
 from embeddings.embedder import SpectrumEmbedder
 from embeddings.store import SignalStore
 from llm.acma_reference import AcmaReference

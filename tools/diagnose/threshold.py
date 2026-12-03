@@ -33,7 +33,7 @@ import numpy as np
 from core.pipeline.capture import capture_iq, capture_iq_pluto
 from core.pipeline.features import fingerprint_spectrum
 from core.pipeline.fft import compute_psd
-from dashboard.shared_state import BAND_PROFILES
+from core.config.bands import BAND_PROFILES
 from tools._console import box, fail, next_step, table
 
 THRESHOLD_CANDIDATES = [3, 5, 8, 10, 12, 15, 18, 21, 24, 27]
@@ -127,7 +127,7 @@ def _build_pluto_band_sweep() -> list[dict]:
     Reuses freq_hz/target_bw_hz/sample_rate_hz/num_samples/trace_key from
     the existing BAND_SWEEP entries — only the gain model changes (combined
     gain_db instead of split lna/vga). Support and gain values are checked
-    via band_supported_by_device(), the same helper
+    via core.config.bands.band_supported_by_device(), the same helper
     tools/capture/store.py uses, rather than re-deriving support
     logic here.
 
@@ -136,18 +136,18 @@ def _build_pluto_band_sweep() -> list[dict]:
             is missing gain_db. This tool never guesses a gain value.
     """
     try:
-        from dashboard.shared_state import (
+        from core.config.bands import (
             PLUTO_BAND_PROFILES,
             band_supported_by_device,
         )
     except ImportError:
         print(
             fail(
-                "\nERROR: dashboard.shared_state.PLUTO_BAND_PROFILES "
+                "\nERROR: core.config.bands.PLUTO_BAND_PROFILES "
                 "does not exist yet.\n"
                 "Pluto threshold sweep needs calibrated gain values first.\n"
                 "Run ./mimir tool diagnose gain, pick gain_db for ISM and ADS-B,\n"
-                "and add a PLUTO_BAND_PROFILES dict to dashboard/shared_state.py.\n"
+                "and add a PLUTO_BAND_PROFILES dict to core/config/bands.py.\n"
             ),
             file=sys.stderr,
         )
@@ -336,7 +336,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Sweep selected bands and show recommendations; return 1 for a bad band."""
+    """Recommend core.config.bands updates; return 1 for an invalid band."""
     if args.device == "pluto":
         sweep_source = _build_pluto_band_sweep()
         band_keys = {b["band_key"]: b for b in sweep_source}
@@ -374,11 +374,11 @@ def run(args: argparse.Namespace) -> int:
     if args.device == "pluto":
         next_step(
             "Update signal_threshold_db in PLUTO_BAND_PROFILES "
-            "(dashboard/shared_state.py) with these recommended values."
+            "(core/config/bands.py) with these recommended values."
         )
     else:
         next_step(
-            "Update signal_threshold_db in BAND_PROFILES (dashboard/shared_state.py) "
+            "Update signal_threshold_db in BAND_PROFILES (core/config/bands.py) "
             "with these recommended values."
         )
     return 0

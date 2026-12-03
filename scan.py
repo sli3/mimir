@@ -29,7 +29,7 @@ from core.pipeline.demo_producer import DemoProducer
 from core.pipeline.replay import ReplayFileError, _load_sigmf
 from core.pipeline.scanner import ScanRunner
 import dashboard.shared_state as shared_state
-from dashboard.server import emit_acars_message, emit_ais_message, emit_adsb_aircraft, emit_adsb_scan_result, start_server
+from dashboard.server import emit_acars_message, emit_ais_message, emit_adsb_aircraft, emit_adsb_scan_result, record_hw_error, start_server
 from embeddings.embedder import SpectrumEmbedder
 from embeddings.store import SignalStore
 from llm.classifier import SignalClassifier
@@ -239,6 +239,9 @@ def main() -> None:
     cleanup log a please-wait message instead of interrupting shutdown.
     Ctrl+C cannot force-quit during cleanup; every wait there is time-bounded.
 
+    Both live and demo scanners receive record_hw_error as their callback
+    for failed main sample reads, keeping dashboard error accounting here.
+
     Demo mode validates replay files and any explicit --demo-files-adsb
     path before resolving the cache path or starting components. Without an
     explicit ADS-B path, replay is enabled only when the first main file is
@@ -404,6 +407,7 @@ def main() -> None:
             DemoDevice(), embedder, store, classifier, config,
             device_driver=device_driver,
             is_demo_device=True,
+            on_hw_error=record_hw_error,
         )
 
         broadcast = start_server(
@@ -575,7 +579,7 @@ def main() -> None:
         classifier.check_connection()
 
         scanner = ScanRunner(device, embedder, store, classifier, config,
-                             device_driver=driver)
+                             device_driver=driver, on_hw_error=record_hw_error)
 
         # Focus Pluto on its first supported frequency and set current_band to
         # match, so the per-band threshold and crop window are correct from the

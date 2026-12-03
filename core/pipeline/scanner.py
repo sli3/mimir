@@ -2,10 +2,12 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 
 import numpy as np
 
+from core.config.bands import band_key_for_freq, band_supported_by_device
 from core.config.loader import MimirConfig
 from core.device.profiles import DEVICE_PROFILES
 import core.pipeline.features as features
@@ -16,11 +18,9 @@ from core.pipeline.capture import (
 )
 from core.pipeline.fft import compute_psd
 from core.pipeline.scan_result import ScanResult
-from dashboard.server import record_hw_error
 import dashboard.shared_state as shared_state
 from dashboard.shared_state import (
     TRIGGER_ARMABLE_BANDS,
-    band_key_for_freq,
     check_and_update_trigger_state,
     get_last_trigger_snr,
     is_trigger_armed,
@@ -134,6 +134,7 @@ class ScanRunner:
         device_driver: str = "hackrf",
         *,
         is_demo_device: bool = False,
+        on_hw_error: Callable[[], None] | None = None,
     ) -> None:
         """Initialise the two-thread scanner.
 
@@ -180,6 +181,9 @@ class ScanRunner:
         and must reach the AI loop, not be silently dropped on every socket
         reconnect. Defaults to False (live mode).
 
+        on_hw_error is an optional callback invoked once per failed main
+        sample read. Defaults to None, which skips external error accounting.
+
         Demo frequency reports update runtime statistics only in demo mode;
         live-mode reports are ignored with one warning per instance.
 
@@ -198,6 +202,7 @@ class ScanRunner:
         self._device = device
         self._device_driver = device_driver
         self._is_demo_device = is_demo_device
+        self._on_hw_error = on_hw_error
         self._demo_frequency_warning_logged: bool = False
         self._embedder = embedder
         self._store = store
@@ -683,11 +688,13 @@ class ScanRunner:
         Main sample-read failures log one short error per outage, a reminder
         every ``_SDR_OUTAGE_REMINDER_SEC``, and exception details with a
         traceback at debug level on the first failure. A good main read logs
-        recovery and clears the outage state. Read failures pause for the
-        fixed ``_SCAN_ERROR_BACKOFF_SEC`` before the next cycle. The receiver
-        proxy reconnects automatically once the SDR is plugged back in. The outer
-        handler still logs a full traceback for any other exception escaping
-        a scan cycle, using that cycle's frequency and the same back-off.
+        recovery and clears the outage state. Each failed main read invokes
+        the optional on_hw_error callback when supplied. Read failures pause
+        for the fixed ``_SCAN_ERROR_BACKOFF_SEC`` before the next cycle. The
+        receiver proxy reconnects automatically once the SDR is plugged back
+        in. The outer handler still logs a full traceback for any other
+        exception escaping a scan cycle, using that cycle's frequency and
+        the same back-off.
         This sleep is not interruptible, so ``stop()`` can lag by up to it.
 
         "Latest wins" queue behaviour:
@@ -722,9 +729,14 @@ class ScanRunner:
                         <= freq_hz
                         <= device_profile["max_freq_hz"]
                     )
-                    band_key = shared_state.band_key_for_freq(freq_hz) if in_range else None
-                    if not in_range or band_key is None or not shared_state.band_supported_by_device(
-                        band_key, self._device_driver
+                    band_key = (
+                        band_key_for_freq(freq_hz) if in_range else None
+                    )
+                    if (
+                        not in_range or band_key is None
+                        or not band_supported_by_device(
+                            band_key, self._device_driver
+                        )
                     ):
                         if freq_hz != self._last_unsupported_log_hz:
                             logger.warning(
@@ -756,7 +768,8 @@ class ScanRunner:
                 try:
                     samples = device.read_samples(config.num_samples)
                 except Exception as exc:
-                    record_hw_error()
+                    if self._on_hw_error is not None:
+                        self._on_hw_error()
                     # Keep read-outage advice concise and rate-limit reminders.
                     now = time.monotonic()
                     if not self._sdr_unresponsive:
@@ -826,9 +839,9 @@ class ScanRunner:
                 # previous behaviour. fingerprint_trace_key lives on
                 # BAND_PROFILES["adsb"]; it is inherited by the HackRF
                 # path via a direct copy and by the Pluto path via
-                # resolve_band_profile's base.copy(). The Pluto overlay
-                # only copies gain_db and signal_threshold_db, so any
-                # future BAND_PROFILES-only key (like this one) is
+                # core.config.bands.resolve_band_profile's base copy.
+                # The Pluto overlay only copies gain_db and
+                # signal_threshold_db, so any future BAND_PROFILES-only key is
                 # automatically inherited. Keeping this key on
                 # BAND_PROFILES (not on PLUTO_BAND_PROFILES) avoids the
                 # per-device duplication burden for keys whose value is

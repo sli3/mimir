@@ -90,7 +90,7 @@ from sigmf.error import SigMFFileError
 
 from core.pipeline.capture import _FINGERPRINT_METADATA_KEYS as SAVED_MEASUREMENT_KEYS
 from core.pipeline.fingerprint import fingerprint_samples
-from dashboard.shared_state import (
+from core.config.bands import (
     BAND_PROFILES,
     PLUTO_BAND_PROFILES,
     band_key_for_freq,

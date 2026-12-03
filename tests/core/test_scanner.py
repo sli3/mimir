@@ -98,8 +98,22 @@ def mock_classifier():
 
 
 @pytest.fixture
-def scanner(config, mock_device, mock_embedder, mock_store, mock_classifier):
-    return ScanRunner(mock_device, mock_embedder, mock_store, mock_classifier, config)
+def mock_on_hw_error() -> MagicMock:
+    """Provide an injectable hardware-error accounting callback."""
+    return MagicMock()
+
+
+@pytest.fixture
+def scanner(
+    config: MimirConfig, mock_device: MagicMock, mock_embedder: MagicMock,
+    mock_store: MagicMock, mock_classifier: MagicMock,
+    mock_on_hw_error: MagicMock,
+) -> ScanRunner:
+    """Build a scanner with mocked dependencies and error accounting."""
+    return ScanRunner(
+        mock_device, mock_embedder, mock_store, mock_classifier, config,
+        on_hw_error=mock_on_hw_error,
+    )
 
 
 class TestScanRunner:
@@ -463,21 +477,24 @@ class TestScanRunner:
         mock_embedder: MagicMock,
         mock_store: MagicMock,
         mock_classifier: MagicMock,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """Wait for hardware-error accounting before stopping the workers."""
+        """Wait for the injected hardware-error callback before stopping."""
         mock_device.read_samples.side_effect = RuntimeError("USB timeout")
-        scanner = ScanRunner(mock_device, mock_embedder, mock_store, mock_classifier, config)
+        scanner = ScanRunner(
+            mock_device, mock_embedder, mock_store, mock_classifier, config,
+            on_hw_error=mock_on_hw_error,
+        )
 
-        with patch("core.pipeline.scanner.record_hw_error") as mock_record:
-            t = threading.Thread(target=scanner.run, daemon=True)
-            t.start()
-            try:
-                wait_until(lambda: mock_record.call_count >= 1)
-            finally:
-                scanner.stop()
-                t.join(timeout=3)
+        t = threading.Thread(target=scanner.run, daemon=True)
+        t.start()
+        try:
+            wait_until(lambda: mock_on_hw_error.call_count >= 1)
+        finally:
+            scanner.stop()
+            t.join(timeout=3)
 
-            mock_record.assert_called()
+        mock_on_hw_error.assert_called()
 
     def test_read_error_backs_off_once(
         self,
@@ -486,34 +503,68 @@ class TestScanRunner:
         mock_embedder: MagicMock,
         mock_store: MagicMock,
         mock_classifier: MagicMock,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """A failed read records one hardware error and uses the fixed back-off."""
+        """A failed read calls the injected callback once and backs off."""
         mock_device.read_samples.side_effect = RuntimeError("USB timeout")
         scanner = ScanRunner(
-            mock_device, mock_embedder, mock_store, mock_classifier, config
+            mock_device, mock_embedder, mock_store, mock_classifier, config,
+            on_hw_error=mock_on_hw_error,
         )
 
         def stop_after_error(_seconds: float) -> None:
             """Stop the synchronous scan loop when it reaches the back-off."""
             scanner._running = False
 
-        with patch("core.pipeline.scanner.record_hw_error") as mock_record:
-            with patch(
-                "core.pipeline.scanner.time.sleep", side_effect=stop_after_error
-            ) as mock_sleep:
-                scanner._running = True
-                scanner._scan_loop()
+        with patch(
+            "core.pipeline.scanner.time.sleep", side_effect=stop_after_error
+        ) as mock_sleep:
+            scanner._running = True
+            scanner._scan_loop()
 
-                mock_sleep.assert_called_once_with(_SCAN_ERROR_BACKOFF_SEC)
-                mock_record.assert_called_once()
+            mock_sleep.assert_called_once_with(_SCAN_ERROR_BACKOFF_SEC)
+            mock_on_hw_error.assert_called_once()
+
+    def test_read_error_without_callback_backs_off_once(
+        self,
+        config: MimirConfig,
+        mock_device: MagicMock,
+        mock_embedder: MagicMock,
+        mock_store: MagicMock,
+        mock_classifier: MagicMock,
+    ) -> None:
+        """The default None callback permits read-outage handling and back-off."""
+        samples = mock_device.read_samples.return_value
+        mock_device.read_samples.side_effect = [
+            samples,  # Initial retune's discard read succeeds.
+            RuntimeError("USB timeout"),
+        ]
+        scanner = ScanRunner(
+            mock_device, mock_embedder, mock_store, mock_classifier, config,
+        )
+
+        def stop_after_error(_seconds: float) -> None:
+            """Stop when the failed main read reaches its fixed back-off."""
+            scanner._running = False
+
+        with patch(
+            "core.pipeline.scanner.time.sleep", side_effect=stop_after_error
+        ) as mock_sleep:
+            scanner._running = True
+            scanner._scan_loop()
+
+        mock_sleep.assert_called_once_with(_SCAN_ERROR_BACKOFF_SEC)
+        assert scanner.sdr_unresponsive is True
+        assert scanner._scan_count == 0
 
     def test_first_read_error_logs_advice_and_debug_traceback(
         self,
         scanner: ScanRunner,
         mock_device: MagicMock,
         caplog: pytest.LogCaptureFixture,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """First-failure advice promises automatic reconnection, with debug details."""
+        """First-failure advice and debug details accompany the injected callback."""
         scanner.set_focus_frequency(98_000_000.0)
         # The initial retune's discard succeeds before the main read fails.
         mock_device.read_samples.side_effect = [
@@ -526,7 +577,7 @@ class TestScanRunner:
             scanner._running = False
 
         with caplog.at_level(logging.DEBUG, logger="core.pipeline.scanner"):
-            with patch("core.pipeline.scanner.record_hw_error") as mock_record, patch(
+            with patch(
                 "core.pipeline.scanner.time.sleep", side_effect=stop_after_error
             ) as mock_sleep:
                 scanner._running = True
@@ -546,7 +597,7 @@ class TestScanRunner:
         assert "USB timeout" in details[0].getMessage()
         assert details[0].exc_info is not None
         assert not any("Scan loop error" in r.getMessage() for r in records)
-        mock_record.assert_called_once()
+        mock_on_hw_error.assert_called_once()
         mock_sleep.assert_called_once_with(_SCAN_ERROR_BACKOFF_SEC)
 
     def test_repeated_read_errors_inside_reminder_window_are_quiet(
@@ -554,8 +605,9 @@ class TestScanRunner:
         scanner: ScanRunner,
         mock_device: MagicMock,
         caplog: pytest.LogCaptureFixture,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """Every failed main read counts, but one outage logs advice only once."""
+        """Each failed read calls the callback; one outage logs advice once."""
         scanner.set_focus_frequency(98_000_000.0)
         mock_device.read_samples.side_effect = [
             mock_device.read_samples.return_value,
@@ -574,8 +626,6 @@ class TestScanRunner:
 
         with caplog.at_level(logging.DEBUG, logger="core.pipeline.scanner"):
             with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
-                "core.pipeline.scanner.record_hw_error"
-            ) as mock_record, patch(
                 "core.pipeline.scanner.time.sleep", side_effect=stop_after_errors
             ) as mock_sleep:
                 scanner._running = True
@@ -583,7 +633,7 @@ class TestScanRunner:
 
         records = [r for r in caplog.records if r.name == "core.pipeline.scanner"]
         assert [r.levelno for r in records] == [logging.ERROR, logging.DEBUG]
-        assert mock_record.call_count == 3
+        assert mock_on_hw_error.call_count == 3
         assert mock_sleep.call_count == 3
         assert all(
             call.args == (_SCAN_ERROR_BACKOFF_SEC,)
@@ -597,8 +647,9 @@ class TestScanRunner:
         scanner: ScanRunner,
         mock_device: MagicMock,
         caplog: pytest.LogCaptureFixture,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """Automatic-reconnect reminders fire at the interval, then stay quiet."""
+        """Reminders respect their interval while each failure calls the callback."""
         scanner.set_focus_frequency(98_000_000.0)
         mock_device.read_samples.side_effect = [
             mock_device.read_samples.return_value,
@@ -622,8 +673,6 @@ class TestScanRunner:
 
         with caplog.at_level(logging.DEBUG, logger="core.pipeline.scanner"):
             with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
-                "core.pipeline.scanner.record_hw_error"
-            ) as mock_record, patch(
                 "core.pipeline.scanner.time.sleep", side_effect=advance_clock_or_stop
             ):
                 scanner._running = True
@@ -638,7 +687,7 @@ class TestScanRunner:
             "Mimir reconnects automatically once the SDR is plugged back in."
         )
         assert records[-1].exc_info is None
-        assert mock_record.call_count == 4
+        assert mock_on_hw_error.call_count == 4
         assert scanner._sdr_unresponsive_last_log == (
             1000.0 + _SDR_OUTAGE_REMINDER_SEC
         )
@@ -648,8 +697,9 @@ class TestScanRunner:
         scanner: ScanRunner,
         mock_device: MagicMock,
         caplog: pytest.LogCaptureFixture,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """The public outage flag follows failures, recovery and a fresh outage."""
+        """Outage state recovers; the callback counts failures across outages."""
         assert scanner.sdr_unresponsive is False
         scanner.set_focus_frequency(98_000_000.0)
         samples = mock_device.read_samples.return_value
@@ -673,8 +723,6 @@ class TestScanRunner:
 
         with caplog.at_level(logging.DEBUG, logger="core.pipeline.scanner"):
             with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
-                "core.pipeline.scanner.record_hw_error"
-            ) as mock_record, patch(
                 "core.pipeline.scanner.time.sleep",
                 side_effect=stop_after_second_outage,
             ) as mock_sleep:
@@ -691,7 +739,7 @@ class TestScanRunner:
         assert scanner._scan_count == 1
         assert scanner._queue.qsize() == 1
         assert mock_device.read_samples.call_count == 4
-        assert mock_record.call_count == 2
+        assert mock_on_hw_error.call_count == 2
         assert [call.args for call in mock_sleep.call_args_list] == [
             (_SCAN_ERROR_BACKOFF_SEC,),
             (scanner._config.dwell_time_sec,),
@@ -703,8 +751,9 @@ class TestScanRunner:
         scanner: ScanRunner,
         mock_device: MagicMock,
         caplog: pytest.LogCaptureFixture,
+        mock_on_hw_error: MagicMock,
     ) -> None:
-        """A failed initial retune logs its frequency and backs off once."""
+        """A failed retune backs off without calling the main-read callback."""
         scanner.set_focus_frequency(98_000_000.0)
         mock_device.set_center_frequency.side_effect = RuntimeError(
             "Retune failed"
@@ -715,7 +764,7 @@ class TestScanRunner:
             scanner._running = False
 
         with caplog.at_level(logging.ERROR, logger="core.pipeline.scanner"):
-            with patch("core.pipeline.scanner.record_hw_error"), patch(
+            with patch(
                 "core.pipeline.scanner.time.sleep",
                 side_effect=stop_after_error,
             ) as mock_sleep:
@@ -724,6 +773,7 @@ class TestScanRunner:
 
         assert "Scan loop error at 98.000 MHz" in caplog.text
         mock_sleep.assert_called_once_with(_SCAN_ERROR_BACKOFF_SEC)
+        mock_on_hw_error.assert_not_called()
 
     def test_ai_thread_classifies_queued_item(
         self,
