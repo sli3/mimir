@@ -72,8 +72,9 @@ def _parse_args() -> argparse.Namespace:
     the manual override path for the six sub-325 MHz bands when the Pluto
     is the connected device.
 
-    Demo ADS-B replay defaults to the first suitable --demo-files capture,
-    falling back to the fixed capture unless --demo-files-adsb is explicit.
+    Automatic demo ADS-B replay requires the first main capture to be near
+    1090 MHz. An explicit --demo-files-adsb overrides this with a warning
+    when the dashboard's active frequency is outside the ADS-B band.
     """
     parser = argparse.ArgumentParser(
         description="Mimir — AI-powered passive RF spectrum scanner (RX only)."
@@ -115,10 +116,13 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help=(
             "Optional path to a .sigmf-meta file whose raw IQ is fed to the ADS-B "
-            "decode path during --demo mode. Defaults to the first --demo-files "
-            "file that is a 2 MSa/s, 1090 MHz capture, else "
+            "decode path during --demo mode. Automatic replay is enabled only "
+            "when the first --demo-files capture is near 1090 MHz; it selects "
+            "the first suitable 2 MSa/s capture, else "
             "data/captures/capture_1090030000hz_20260820_153307.sigmf-meta "
-            "(relative to the project root). Must be a 2 MSa/s, 1090 MHz capture."
+            "(relative to the project root). An explicit path overrides this "
+            "but warns if the dashboard and /radar will show not tuned to ADS-B. "
+            "Must be a 2 MSa/s, 1090 MHz capture."
         ),
     )
 
@@ -164,6 +168,28 @@ def _first_supported_freq(
         ):
             return float(freq_hz), band_key
     return None
+
+
+def _first_capture_frequency_hz(path: Path) -> float | None:
+    """Return the first capture's finite frequency or log issues at DEBUG."""
+    try:
+        meta = _load_sigmf(path)
+        captures = meta.get_captures()
+        core_freq = captures[0].get("core:frequency") if captures else None
+        if core_freq is None:
+            raise ReplayFileError("Missing core:frequency capture field")
+        frequency_hz = float(core_freq)
+        if not math.isfinite(frequency_hz):
+            raise ReplayFileError("core:frequency must be finite")
+        return frequency_hz
+    except (
+        ReplayFileError, sigmf.error.SigMFError, OSError, TypeError,
+        ValueError, KeyError, IndexError,
+    ) as exc:
+        logger.debug(
+            "Could not read first capture frequency from %s: %s", path, exc
+        )
+        return None
 
 
 def _find_adsb_demo_file(demo_files: list[Path]) -> Path | None:
@@ -215,8 +241,10 @@ def main() -> None:
 
     Demo mode validates replay files and any explicit --demo-files-adsb
     path before resolving the cache path or starting components. Without an
-    explicit ADS-B path, it selects the first suitable replay file or falls
-    back to the fixed default capture.
+    explicit ADS-B path, replay is enabled only when the first main file is
+    near 1090 MHz, selecting a suitable replay file or the fixed default.
+    An explicit path overrides this but warns when the main file's active
+    frequency means the dashboard and /radar will show not tuned to ADS-B.
     It reads the first file's device profile through the replay loader,
     which closes metadata files even when JSON parsing fails.
 
@@ -259,12 +287,12 @@ def main() -> None:
         # Validate replay files and any explicit ADS-B path before cache
         # directory creation or component startup.
         # ACARS and AIS modules are NOT started because they need raw IQ and
-        # no replay producer exists for them in this build. ADS-B IS started
-        # via a second daemon producer (AdsbDemoProducer) that reads raw IQ
-        # from an explicit file, the first suitable main replay file, or the
-        # fixed default capture and feeds it directly into
-        # AdsbSubscriber.receive(), so RAW DECODE, FRAME INSPECTOR and the
-        # /radar page populate during demo mode.
+        # no replay producer exists for them in this build. Automatic ADS-B
+        # replay requires the first main file to be near 1090 MHz because
+        # that file determines the dashboard's active frequency. A second
+        # daemon producer feeds a suitable main file or the fixed default
+        # directly into AdsbSubscriber.receive(). An explicit file overrides
+        # this gate with a warning if the dashboard will show not tuned.
         # ------------------------------------------------------------------
         demo_files = [Path(p) for p in args.demo_files]
         missing = [p for p in demo_files if not p.exists()]
@@ -273,8 +301,32 @@ def main() -> None:
                 logger.error("Demo file not found: %s", p)
             sys.exit(1)
 
+        main_freq_hz = _first_capture_frequency_hz(demo_files[0])
+        main_is_adsb = (
+            main_freq_hz is not None
+            and abs(main_freq_hz - AU_ADSB_FREQUENCY_HZ) <= FREQ_TOLERANCE_HZ
+        )
+        adsb_demo_path: Path | None
         if args.demo_files_adsb:
             adsb_demo_path = Path(args.demo_files_adsb)
+            if not main_is_adsb:
+                main_frequency = (
+                    f"{main_freq_hz / 1e6:.3f} MHz"
+                    if main_freq_hz is not None else "unknown"
+                )
+                logger.warning(
+                    "Active frequency follows the main demo file (%s), so the "
+                    "dashboard and /radar will show not tuned to ADS-B while "
+                    "aircraft decode from the explicit file %s.",
+                    main_frequency, adsb_demo_path,
+                )
+        elif not main_is_adsb:
+            adsb_demo_path = None
+            logger.info(
+                "ADS-B decode path is off because the first demo file is not "
+                "a 1090 MHz capture, so the dashboard could not show aircraft. "
+                "Pass --demo-files-adsb to replay one anyway."
+            )
         else:
             main_adsb_path = _find_adsb_demo_file(demo_files)
             adsb_demo_path = main_adsb_path or Path(
@@ -286,7 +338,10 @@ def main() -> None:
                 adsb_demo_path,
             )
         explicit_adsb_demo = args.demo_files_adsb is not None
-        if explicit_adsb_demo and not adsb_demo_path.exists():
+        if (
+            explicit_adsb_demo and adsb_demo_path is not None
+            and not adsb_demo_path.exists()
+        ):
             logger.error("ADS-B demo file not found: %s", adsb_demo_path)
             sys.exit(1)
 
@@ -370,7 +425,7 @@ def main() -> None:
         adsb_subscriber: AdsbSubscriber | None = None
         adsb_demo_producer: AdsbDemoProducer | None = None
 
-        if not adsb_demo_path.exists():
+        if adsb_demo_path is not None and not adsb_demo_path.exists():
             if explicit_adsb_demo:
                 # Defensive re-check in case the file vanished during startup.
                 logger.error(
@@ -382,7 +437,7 @@ def main() -> None:
                 "without ADS-B decode path. Pass --demo-files-adsb to enable.",
                 adsb_demo_path,
             )
-        else:
+        elif adsb_demo_path is not None:
             adsb_subscriber = AdsbSubscriber(
                 broadcast_fn=emit_adsb_aircraft,
                 scan_result_fn=emit_adsb_scan_result,

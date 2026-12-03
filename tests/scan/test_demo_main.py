@@ -6,8 +6,10 @@ PURPOSE
 -------
 Tests for ``scan.py`` argument parsing and the demo-mode branch in
 ``main()``. Proves that ``--demo`` skips hardware detection, skips device
-construction, skips decoder subscribers, and enters the demo path, while
-the live path requests a helper-process receiver.
+construction, skips ACARS and AIS, and enables automatic ADS-B replay only
+when the first capture is near 1090 MHz. Explicit ADS-B replay warns when
+the dashboard will show not tuned. The live path requests a helper-process
+receiver.
 
 Run with:
     uv run pytest tests/scan/test_demo_main.py -v
@@ -29,7 +31,7 @@ from core.pipeline.capture import save_capture
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
 from dashboard.shared_state import BAND_PROFILES
-from scan import _find_adsb_demo_file, main
+from scan import _find_adsb_demo_file, _first_capture_frequency_hz, main
 
 
 _FREQ_HZ = 98_000_000
@@ -180,6 +182,37 @@ class TestDemoArgumentValidation:
             main()
 
         assert exc_info.value.code != 0
+
+
+class TestFirstCaptureFrequencyHz:
+    """Check first-capture frequency lookup independently of replay suitability."""
+
+    def test_valid_capture_returns_frequency(self, tmp_path: Path) -> None:
+        """Read the frequency from a real main demo capture."""
+        meta_path = _build_one_shot(tmp_path)
+
+        assert _first_capture_frequency_hz(meta_path) == _FREQ_HZ
+
+    @pytest.mark.parametrize(
+        "captures",
+        [
+            [], [{}], [{"core:frequency": float("nan")}],
+            [{"core:frequency": float("inf")}],
+        ],
+    )
+    def test_missing_or_non_finite_frequency_returns_none(
+        self, captures: list[dict], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Return None and a DEBUG diagnostic for absent or non-finite metadata."""
+        meta = MagicMock()
+        meta.get_captures.return_value = captures
+
+        with patch("scan._load_sigmf", return_value=meta):
+            with caplog.at_level("DEBUG", logger="scan"):
+                frequency = _first_capture_frequency_hz(Path("demo.sigmf-meta"))
+                assert frequency is None
+
+        assert "Could not read first capture frequency" in caplog.text
 
 
 class TestFindAdsbDemoFile:
@@ -374,15 +407,14 @@ class TestDemoBranch:
         assert shared_state.current_device == "hackrf"
 
     def test_demo_branch_skips_hardware_and_non_adsb_subscribers(
-        self, tmp_path: Path, monkeypatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Require exit 0 after demo setup skips live-only dependencies."""
+        """An FM main skips hardware and decoders despite an ADS-B default."""
         meta_path = _build_one_shot(tmp_path)
         cache_path = tmp_path / "demo_cache.json"
         _write_cache(cache_path)
 
-        # Make the default ADS-B demo file exist so the conditional ADS-B
-        # decode path is exercised deterministically.
+        # An existing default must not enable ADS-B when the main file is FM.
         default_adsb_path = (
             tmp_path / "data" / "captures" /
             "capture_1090030000hz_20260820_153307.sigmf-meta"
@@ -429,17 +461,104 @@ class TestDemoBranch:
         mock_build_device.assert_not_called()
         mock_acars.assert_not_called()
         mock_ais.assert_not_called()
-        # ADS-B is started in demo mode via AdsbDemoProducer (TD-76-7).
-        mock_adsb.assert_called_once()
-        mock_adsb.return_value.start.assert_called_once()
-        mock_adsb.return_value.stop.assert_called_once()
-        mock_adsb_demo.assert_called_once()
-        mock_adsb_demo.return_value.start.assert_called_once()
-        mock_adsb_demo.return_value.stop.assert_called_once()
+        # The active frequency follows the first file, so ADS-B stays off.
+        mock_adsb.assert_not_called()
+        mock_adsb_demo.assert_not_called()
         mock_demo_classifier.assert_called_once()
         mock_demo_producer.assert_called_once()
         mock_scanner.return_value.start_ai_only.assert_called_once()
         mock_start_server.assert_called_once()
+
+    @pytest.mark.parametrize("later_adsb", [False, True])
+    def test_fm_main_disables_automatic_adsb_replay(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture, later_adsb: bool,
+    ) -> None:
+        """Keep ADS-B off for FM first, despite a default or later ADS-B capture."""
+        meta_path = _build_one_shot(tmp_path)
+        demo_files = [meta_path]
+        if later_adsb:
+            demo_files.append(save_capture(
+                _make_samples(),
+                freq_hz=1_090_000_000,
+                sample_rate_hz=_SAMPLE_RATE_HZ,
+                output_dir=tmp_path,
+            ))
+        default_adsb_path = (
+            tmp_path / "data" / "captures" /
+            "capture_1090030000hz_20260820_153307.sigmf-meta"
+        )
+        default_adsb_path.parent.mkdir(parents=True, exist_ok=True)
+        default_adsb_path.touch()
+        monkeypatch.chdir(tmp_path)
+        cache_path = tmp_path / "demo_cache.json"
+        _write_cache(cache_path)
+
+        mocks, stack = _apply_patches(_patch_dependencies())
+        mocks[1].return_value.start_ai_only.side_effect = KeyboardInterrupt
+        try:
+            with caplog.at_level("INFO", logger="scan"):
+                with patch.object(sys, "argv", [
+                    "scan.py", "--demo", "--demo-files",
+                    *(str(path) for path in demo_files),
+                    "--demo-cache", str(cache_path),
+                ]):
+                    with pytest.raises(SystemExit) as exc_info:
+                        main()
+                    assert exc_info.value.code == 0
+            mocks[8].assert_not_called()
+            mocks[12].assert_not_called()
+            assert any(
+                record.levelname == "INFO"
+                and "ADS-B decode path is off" in record.getMessage()
+                and "--demo-files-adsb" in record.getMessage()
+                for record in caplog.records
+            )
+        finally:
+            _stop_all(stack)
+
+    def test_fm_main_with_explicit_adsb_replay_warns_not_tuned(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Replay explicit ADS-B for an FM main, warning about hidden aircraft."""
+        meta_path = _build_one_shot(tmp_path)
+        explicit_path = save_capture(
+            _make_samples(),
+            freq_hz=1_090_000_000,
+            sample_rate_hz=_SAMPLE_RATE_HZ,
+            output_dir=tmp_path,
+        )
+        cache_path = tmp_path / "demo_cache.json"
+        _write_cache(cache_path)
+
+        mocks, stack = _apply_patches(_patch_dependencies())
+        mocks[1].return_value.start_ai_only.side_effect = KeyboardInterrupt
+        try:
+            with caplog.at_level("WARNING", logger="scan"):
+                with patch.object(sys, "argv", [
+                    "scan.py", "--demo", "--demo-files", str(meta_path),
+                    "--demo-cache", str(cache_path),
+                    "--demo-files-adsb", str(explicit_path),
+                ]):
+                    with pytest.raises(SystemExit) as exc_info:
+                        main()
+                    assert exc_info.value.code == 0
+            mocks[8].assert_called_once()
+            mocks[12].assert_called_once_with(
+                sigmf_path=explicit_path,
+                adsb_subscriber=mocks[8].return_value,
+            )
+            mocks[12].return_value.start.assert_called_once()
+            assert any(
+                record.levelname == "WARNING"
+                and "not tuned to ADS-B" in record.getMessage()
+                and "98.000 MHz" in record.getMessage()
+                and "/radar" in record.getMessage()
+                and str(explicit_path) in record.getMessage()
+                for record in caplog.records
+            )
+        finally:
+            _stop_all(stack)
 
     def test_demo_cache_missing_exits_with_error(
         self, tmp_path: Path
@@ -597,17 +716,21 @@ class TestDemoBranch:
         mock_adsb_demo.assert_not_called()
 
     def test_missing_default_adsb_demo_path_graceful_degradation(
-        self, tmp_path: Path, monkeypatch, caplog
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """If the default ADS-B capture is absent, the fingerprint demo still
-        runs, exits 0 and AdsbDemoProducer is never constructed.
-        """
-        meta_path = _build_one_shot(tmp_path)
+        """Handle an absent default for a 1090 MHz main at an unsuitable rate."""
+        meta_path = save_capture(
+            _make_samples(),
+            freq_hz=1_090_000_000,
+            sample_rate_hz=1_000_000,
+            output_dir=tmp_path,
+        )
         cache_path = tmp_path / "demo_cache.json"
         _write_cache(cache_path)
 
-        # Run from a temp directory that does NOT contain the default
-        # data/captures/<name>.sigmf-meta file.
+        # The main frequency enables selection, but its sample rate rejects
+        # it as an ADS-B source. Run where the fallback default is absent.
         monkeypatch.chdir(tmp_path)
 
         patches = _patch_dependencies()
