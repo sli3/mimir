@@ -37,8 +37,9 @@ describe('VectorSpacePage', () => {
   it('renders navigation, loading state and a legend inside the canvas container initially', () => {
     global.fetch = vi.fn(() => new Promise(() => {}))
     render(<VectorSpacePage />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Vector space' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Vector space' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByText(/INITIALISING VECTOR STORE PROJECTION/)).toBeInTheDocument()
+    expect(screen.getByText(/Loading the vector store projection/)).toBeInTheDocument()
     expect(screen.getByRole('complementary').parentElement).toHaveClass('vector-canvas-container')
   })
 
@@ -51,7 +52,7 @@ describe('VectorSpacePage', () => {
     )
     render(<VectorSpacePage />)
     await waitFor(() => {
-      expect(screen.getByText(/NOT ENOUGH DATA YET/)).toBeInTheDocument()
+      expect(screen.getByText(/Not enough data yet/)).toBeInTheDocument()
     })
     expect(screen.getByText(/mimir tool capture store/)).toBeInTheDocument()
   })
@@ -89,7 +90,7 @@ describe('VectorSpacePage', () => {
     )
     render(<VectorSpacePage />)
     await waitFor(() => {
-      expect(screen.getByText(/PROJECTION FAILED/)).toBeInTheDocument()
+      expect(screen.getByText(/Projection failed/)).toBeInTheDocument()
     })
     expect(screen.getByText(/projection failed/)).toBeInTheDocument()
   })
@@ -158,7 +159,7 @@ describe('VectorSpacePage', () => {
     for (const key of Object.keys(VECTOR_COLOUR_MAP)) {
       expect(legend.queryByText(key)).not.toBeInTheDocument()
     }
-    expect(legend.queryByText('NO POINTS YET')).not.toBeInTheDocument()
+    expect(legend.queryByText('No points yet')).not.toBeInTheDocument()
   })
 
   it('counts a null label under UNKNOWN in the legend', async () => {
@@ -181,13 +182,13 @@ describe('VectorSpacePage', () => {
     expect(screen.queryByTestId('vector-legend-item-other')).not.toBeInTheDocument()
   })
 
-  it('shows NO POINTS YET as the only legend item while loading', () => {
+  it('shows No points yet as the only legend item while loading', () => {
     global.fetch = vi.fn(() => new Promise(() => {}))
     render(<VectorSpacePage />)
     const legend = within(screen.getByRole('complementary'))
-    expect(legend.getByText('BAND LEGEND')).toBeInTheDocument()
-    expect(legend.getAllByRole('listitem')).toEqual([legend.getByText('NO POINTS YET')])
-    expect(legend.getByText('NO POINTS YET')).toHaveClass('vector-legend-empty')
+    expect(legend.getByText('Bands')).toBeInTheDocument()
+    expect(legend.getAllByRole('listitem')).toEqual([legend.getByText('No points yet')])
+    expect(legend.getByText('No points yet')).toHaveClass('vector-legend-empty')
   })
 })
 

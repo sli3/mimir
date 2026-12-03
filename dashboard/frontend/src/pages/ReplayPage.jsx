@@ -1,3 +1,4 @@
+// Glass cockpit replay page for comparing saved capture fingerprints.
 import { useEffect, useMemo, useState } from 'react'
 import useCaptures from '../hooks/useCaptures.js'
 import useReplay from '../hooks/useReplay.js'
@@ -69,10 +70,10 @@ function formatSignedDelta(value, decimals = 2) {
 const BURST_MARGIN_DB = 6.0
 const MAX_OBSERVED_EXCESS_DB = 11.27
 
-// RGB tuples mirror --neon-green / --neon-amber in theme/cyberpunk.css:15-16.
+// RGB tuples mirror --ok / --warn in theme/glass-cockpit.css.
 // Used for sRGB interpolation between t=0 and t=1.
-const NEON_GREEN_RGB = [0, 255, 136]
-const NEON_AMBER_RGB = [255, 204, 0]
+const OK_RGB = [61, 220, 151]
+const WARN_RGB = [242, 181, 68]
 
 /**
  * Map a burst_excess_db value to a 0-1 intensity for the visual overlay.
@@ -89,32 +90,31 @@ export function burstIntensity(burstExcessDb) {
 }
 
 /**
- * Interpolate between neon-green and neon-amber based on burst intensity t.
- * At t=0 the exact CSS variable is returned so regression tests and the
- * rendered colour both match today's pure-green cells byte-for-byte.
+ * Interpolate between the glass cockpit ok and warn colours for intensity t.
+ * Endpoints return semantic CSS tokens; intermediate values use sRGB tuples.
  */
 function interpolateBurstColour(t) {
-  if (t <= 0) return 'var(--neon-green)'
-  if (t >= 1) return 'var(--neon-amber)'
-  const r = Math.round(NEON_GREEN_RGB[0] * (1 - t) + NEON_AMBER_RGB[0] * t)
-  const g = Math.round(NEON_GREEN_RGB[1] * (1 - t) + NEON_AMBER_RGB[1] * t)
-  const b = Math.round(NEON_GREEN_RGB[2] * (1 - t) + NEON_AMBER_RGB[2] * t)
+  if (t <= 0) return 'var(--ok)'
+  if (t >= 1) return 'var(--warn)'
+  const r = Math.round(OK_RGB[0] * (1 - t) + WARN_RGB[0] * t)
+  const g = Math.round(OK_RGB[1] * (1 - t) + WARN_RGB[1] * t)
+  const b = Math.round(OK_RGB[2] * (1 - t) + WARN_RGB[2] * t)
   return `rgb(${r}, ${g}, ${b})`
 }
 
 /**
  * Build a box-shadow ring for mismatched cells that intensifies with t.
- * At t=0 no shadow is emitted, preserving the pre-feature red fill exactly.
+ * At t=0 no shadow is emitted; positive intensity adds a warn-coloured ring.
  */
 function burstRingStyle(t) {
   if (t <= 0) return {}
   return {
-    boxShadow: `0 0 0 ${2 + 3 * t}px var(--neon-amber), 0 0 ${6 + 8 * t}px ${1 + 2 * t}px var(--neon-amber)`,
+    boxShadow: `0 0 0 ${2 + 3 * t}px var(--warn), 0 0 ${6 + 8 * t}px ${1 + 2 * t}px var(--warn)`,
   }
 }
 
 /**
- * Render one row of the seven-field comparison. Does NOT hardcode the
+ * Render a glass cockpit row of the seven-field comparison. Does NOT hardcode the
  * field names - it iterates the per-chunk field_results dict supplied by
  * /api/replay. deltaFormat chooses exponential deltas; missing numeric
  * values render as '---' without coercing null to zero.
@@ -131,7 +131,7 @@ function FieldRow({ name, saved, replayed, match, deltaDb, delta, deltaFormat })
     deltaText = Number.isFinite(num) ? num.toExponential(2) : '---'
   }
 
-  const mismatchStyle = match === false ? { color: 'var(--neon-red)' } : {}
+  const mismatchStyle = match === false ? { color: 'var(--alert)' } : {}
 
   return (
     <div
@@ -140,10 +140,10 @@ function FieldRow({ name, saved, replayed, match, deltaDb, delta, deltaFormat })
       style={mismatchStyle}
     >
       <span className="replay-field-name">{name}</span>
-      <span className="replay-field-values">
-        <span className="replay-field-label">[SAVED]</span> {String(saved ?? '---')}
+      <span className="replay-field-values num">
+        <span className="replay-field-label">Saved</span> {String(saved ?? '---')}
         {' → '}
-        <span className="replay-field-label">[REPLAYED]</span> {String(replayed ?? '---')}
+        <span className="replay-field-label">Replayed</span> {String(replayed ?? '---')}
         {deltaText ? ` (${deltaText})` : ''}
       </span>
     </div>
@@ -151,18 +151,19 @@ function FieldRow({ name, saved, replayed, match, deltaDb, delta, deltaFormat })
 }
 
 /**
- * Page title below the shared navigation in both picker and results views.
+ * Title-case heading and replay subtitle below the shared navigation.
  */
 function Header() {
   return (
     <header className="replay-header">
-      <span className="replay-header-title">REPLAY</span>
+      <h1 className="replay-header-title">Replay</h1>
+      <span className="replay-header-subtitle">Recompute saved captures, no radio used</span>
     </header>
   )
 }
 
 /**
- * Picker view with replay help, column headings and captures grouped by band.
+ * Saved-capture card body with replay help, columns and grouped captures.
  * Groups follow canonical band order; captures retain API order within groups.
  */
 function PickerView({ capturesState, onSelect }) {
@@ -173,9 +174,9 @@ function PickerView({ capturesState, onSelect }) {
         data-testid="captures-loading"
         role="status"
         aria-live="polite"
-        style={{ color: 'var(--neon-amber)' }}
+        style={{ color: 'var(--warn)' }}
       >
-        LOADING CAPTURES…
+        Loading captures…
       </div>
     )
   }
@@ -186,7 +187,7 @@ function PickerView({ capturesState, onSelect }) {
         className="replay-state-message"
         data-testid="captures-failure"
         role="alert"
-        style={{ color: 'var(--neon-red)' }}
+        style={{ color: 'var(--alert)' }}
       >
         {capturesState.message}
       </div>
@@ -201,7 +202,7 @@ function PickerView({ capturesState, onSelect }) {
           data-testid="captures-empty"
           style={{ color: 'var(--text-dim)' }}
         >
-          NO CAPTURES RECORDED YET
+          No captures recorded yet
         </div>
       )
     }
@@ -220,11 +221,11 @@ function PickerView({ capturesState, onSelect }) {
           Select a capture to recompute its fingerprint from the saved samples under today's thresholds and compare it, field by field, with the values saved when it was recorded. No radio is used.
         </div>
         <div className="replay-picker-columns" data-testid="replay-picker-columns" aria-hidden="true">
-          <span className="replay-row-freq">FREQUENCY</span>
-          <span className="replay-row-device">DEVICE</span>
-          <span className="replay-row-time">CAPTURED</span>
-          <span className="replay-row-chunks">CHUNKS</span>
-          <span className="replay-row-mode">MODE</span>
+          <span className="replay-row-freq">Frequency</span>
+          <span className="replay-row-device">Device</span>
+          <span className="replay-row-time">Captured</span>
+          <span className="replay-row-chunks">Chunks</span>
+          <span className="replay-row-mode">Mode</span>
         </div>
         {[...groupedCaptures].filter(([, entries]) => entries.length > 0).map(([label, entries]) => (
           <section className="replay-group" data-testid={`replay-group-${label}`} key={label}>
@@ -242,15 +243,15 @@ function PickerView({ capturesState, onSelect }) {
                   onClick={() => onSelect(entry.filename)}
                   title={unknown ? `Unrecognised file${entry.error ? `: ${entry.error}` : ''}` : 'Replay this capture'}
                 >
-                  <span className="replay-row-freq">
+                  <span className="replay-row-freq num">
                     {formatFreqMHz(entry.core_frequency_hz)}
                   </span>
                   <span className="replay-row-device">{entry.device ?? '---'}</span>
-                  <span className="replay-row-time">
+                  <span className="replay-row-time num">
                     {formatTimestamp(entry.timestamp)}
                   </span>
-                  <span className="replay-row-chunks">{entry.chunk_count} chunk{entry.chunk_count === 1 ? '' : 's'}</span>
-                  <span className="replay-row-mode">{modeBadge}</span>
+                  <span className="replay-row-chunks num">{entry.chunk_count} chunk{entry.chunk_count === 1 ? '' : 's'}</span>
+                  <span className={`replay-row-mode gc-badge ${unknown ? 'gc-badge-warn' : 'gc-badge-accent'}`}>{modeBadge}</span>
                 </button>
               )
             })}
@@ -264,7 +265,7 @@ function PickerView({ capturesState, onSelect }) {
 }
 
 /**
- * One-shot replay result card, forwarding API delta formatting hints.
+ * Glass cockpit one-shot summary and fields with API delta formatting hints.
  */
 function OneShotResult({ result }) {
   const chunk = result.per_chunk_results[0]
@@ -279,21 +280,21 @@ function OneShotResult({ result }) {
 
   return (
     <div className="replay-result-body" data-testid="replay-oneshot-result">
-      <div className="replay-summary-card">
+      <div className="replay-summary-card gc-card">
         <span
           className="replay-status-dot"
-          style={{ backgroundColor: allMatch ? 'var(--neon-green)' : 'var(--neon-red)' }}
+          style={{ backgroundColor: allMatch ? 'var(--ok)' : 'var(--alert)' }}
         />
         <span className="replay-status-label">
-          {allMatch ? 'EXACT MATCH' : 'MISMATCH'}
+          {allMatch ? 'Exact match' : 'Mismatch'}
         </span>
         {isBurst && (
-          <span className="replay-burst-badge" data-testid="replay-burst-badge">
-            BURST {burstText}
+          <span className="replay-burst-badge gc-badge gc-badge-warn" data-testid="replay-burst-badge">
+            Burst {burstText}
           </span>
         )}
       </div>
-      <div className="replay-fields">
+      <div className="replay-fields gc-card">
         {Object.entries(comparison.field_results).map(([name, field]) => (
           <FieldRow
             key={name}
@@ -312,7 +313,7 @@ function OneShotResult({ result }) {
 }
 
 /**
- * Record-mode replay grid with burst tooltips and API-formatted chunk deltas.
+ * Glass cockpit record summary, burst analysis, grid and chunk detail cards.
  */
 function RecordResult({ result }) {
   const [selectedIndex, setSelectedIndex] = useState(0)
@@ -370,39 +371,39 @@ function RecordResult({ result }) {
 
   return (
     <div className="replay-result-body" data-testid="replay-record-result">
-      <div className="replay-summary-line">
+      <div className="replay-summary-line gc-card">
         {summary.matched_chunks}/{summary.total_chunks} chunks matched · {summary.mismatched_chunks} mismatched
       </div>
       {/* Collapsible burst analysis panel - positioned after summary line, before chunk grid.
           Shares selectedIndex state with the chunk grid (not a duplicate state). */}
-      <div className="replay-burst-panel" data-testid="replay-burst-panel">
+      <div className="replay-burst-panel gc-card" data-testid="replay-burst-panel">
         <button
           type="button"
-          className="replay-burst-panel-header"
+          className="replay-burst-panel-header gc-card-header gc-card-title"
           data-testid="replay-burst-panel-toggle"
           onClick={() => setAnalysisOpen((prev) => !prev)}
           aria-expanded={analysisOpen}
         >
           <span className="replay-burst-panel-chevron">{analysisOpen ? '▾' : '▸'}</span>
-          <span>BURST ANALYSIS</span>
+          <span>Burst analysis</span>
         </button>
         {analysisOpen && (
           <div className="replay-burst-panel-body" data-testid="replay-burst-panel-body">
             {/* 4-column desktop stat grid: burst count, burst range, strongest burst, full range (secondary) */}
             <div className="replay-burst-stat-grid" data-testid="replay-burst-stat-grid">
               {/* bursting count card */}
-              <div className="replay-burst-stat-card" data-testid="burst-stat-count">
-                <div className="replay-burst-stat-label">BURSTS DETECTED</div>
-                <div className="replay-burst-stat-value">
+              <div className="gc-stat-tile replay-burst-stat-card" data-testid="burst-stat-count">
+                <div className="replay-burst-stat-label gc-label">Bursts detected</div>
+                <div className="replay-burst-stat-value num">
                   <strong>{burstStats.burstCount}</strong>
                   <span className="replay-burst-stat-rate"> / {burstStats.total} ({burstStats.total > 0 ? (burstStats.burstRate * 100).toFixed(1) : '0.0'}%)</span>
                 </div>
               </div>
 
               {/* burst range card */}
-              <div className="replay-burst-stat-card" data-testid="burst-stat-burst-range">
-                <div className="replay-burst-stat-label">BURST EXCESS RANGE</div>
-                <div className="replay-burst-stat-value">
+              <div className="gc-stat-tile replay-burst-stat-card" data-testid="burst-stat-burst-range">
+                <div className="replay-burst-stat-label gc-label">Burst excess range</div>
+                <div className="replay-burst-stat-value num">
                   {burstStats.burstCount > 0 && Number.isFinite(burstStats.burstMin) && Number.isFinite(burstStats.burstMax)
                     ? `${burstStats.burstMin.toFixed(1)} – ${burstStats.burstMax.toFixed(1)} dB`
                     : <span style={{ color: 'var(--text-dim)' }}>no bursts detected in this capture</span>}
@@ -410,9 +411,9 @@ function RecordResult({ result }) {
               </div>
 
               {/* strongest burst card */}
-              <div className="replay-burst-stat-card" data-testid="burst-stat-strongest">
-                <div className="replay-burst-stat-label">STRONGEST BURST</div>
-                <div className="replay-burst-stat-value">
+              <div className="gc-stat-tile replay-burst-stat-card" data-testid="burst-stat-strongest">
+                <div className="replay-burst-stat-label gc-label">Strongest burst</div>
+                <div className="replay-burst-stat-value num">
                   {burstStats.burstCount > 0
                     ? `chunk ${burstStats.strongestIdx + 1} @ ${burstStats.strongestVal.toFixed(1)} dB`
                     : <span style={{ color: 'var(--text-dim)' }}>—</span>}
@@ -423,9 +424,9 @@ function RecordResult({ result }) {
                   .replay-burst-stat-label in ReplayPage.css); value colour matches the
                   other three cards, per live-review: a value fade with no attached
                   meaning read as an unexplained inconsistency rather than a signal. */}
-              <div className="replay-burst-stat-card replay-burst-stat-card-secondary" data-testid="burst-stat-full-range">
-                <div className="replay-burst-stat-label">FULL RANGE</div>
-                <div className="replay-burst-stat-value">
+              <div className="gc-stat-tile replay-burst-stat-card replay-burst-stat-card-secondary" data-testid="burst-stat-full-range">
+                <div className="replay-burst-stat-label gc-label">Full range</div>
+                <div className="replay-burst-stat-value num">
                   {burstStats.hasAnyFiniteBurst
                     ? `${burstStats.fullMin.toFixed(1)} – ${burstStats.fullMax.toFixed(1)} dB`
                     : '—'}
@@ -437,23 +438,23 @@ function RecordResult({ result }) {
                 red+amber ring (mismatch, burst). Uses same helpers as Phase 73. */}
             <div className="replay-burst-legend" data-testid="replay-burst-legend">
               <div className="replay-burst-legend-item">
-                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--neon-green)' }} />
+                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--ok)' }} />
                 <span>matched, no burst</span>
               </div>
               <div className="replay-burst-legend-item">
-                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--neon-amber)' }} />
+                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--warn)' }} />
                 <span>matched, burst</span>
               </div>
               <div className="replay-burst-legend-item">
-                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--neon-red)' }} />
+                <span className="replay-burst-legend-swatch" style={{ backgroundColor: 'var(--alert)' }} />
                 <span>mismatch</span>
               </div>
               <div className="replay-burst-legend-item">
                 <span
                   className="replay-burst-legend-swatch"
                   style={{
-                    backgroundColor: 'var(--neon-red)',
-                    boxShadow: '0 0 0 2px var(--neon-amber)',
+                    backgroundColor: 'var(--alert)',
+                    boxShadow: '0 0 0 2px var(--warn)',
                   }}
                 />
                 <span>mismatch, burst</span>
@@ -462,20 +463,20 @@ function RecordResult({ result }) {
           </div>
         )}
       </div>
-      <div className="replay-chunk-grid">
+      <div className="replay-chunk-grid gc-card">
         {chunks.map((chunk, idx) => {
           const matched = chunk.comparison.all_match
           const fp = chunk.replayed_fingerprint ?? {}
           const t = burstIntensity(fp.burst_excess_db)
           const cellStyle = {
-            backgroundColor: matched ? interpolateBurstColour(t) : 'var(--neon-red)',
+            backgroundColor: matched ? interpolateBurstColour(t) : 'var(--alert)',
           }
           const ringStyle = !matched ? burstRingStyle(t) : {}
           return (
             <button
               type="button"
               key={idx}
-              className={`replay-chunk-cell ${selectedIndex === idx ? 'replay-chunk-cell-selected' : ''}`}
+              className={`replay-chunk-cell num ${selectedIndex === idx ? 'replay-chunk-cell-selected' : ''}`}
               data-testid={`replay-chunk-cell-${idx}`}
               onClick={() => setSelectedIndex(idx)}
               title={`Chunk ${idx + 1}: ${matched ? 'matched' : 'mismatched'}${t > 0 ? ` · burst ${t.toFixed(2)}` : ''}`}
@@ -487,11 +488,11 @@ function RecordResult({ result }) {
         })}
       </div>
       {selectedChunk && (
-        <div className="replay-chunk-detail" data-testid="replay-chunk-detail">
-          <div className="replay-chunk-detail-title">
-            CHUNK {selectedIndex + 1} DETAIL
+        <div className="replay-chunk-detail gc-card" data-testid="replay-chunk-detail">
+          <div className="replay-chunk-detail-title gc-card-header gc-card-title">
+            Chunk {selectedIndex + 1} detail
           </div>
-          <div className="replay-fields">
+          <div className="replay-fields gc-card">
             {Object.entries(selectedChunk.comparison.field_results).map(([name, field]) => (
               <FieldRow
                 key={name}
@@ -506,25 +507,25 @@ function RecordResult({ result }) {
             ))}
           </div>
           {/* Burst-excess row - shown after the seven compared fields in chunk detail.
-              Has [REPLAYED] label but no [SAVED] because BURST_EXCESS_DB was never in
+              Has Replayed label but no Saved because BURST_EXCESS_DB was never in
               the seven saved/compared fingerprint keys (it's replay-only). */}
           <div
             className="replay-field-row replay-burst-row"
             data-testid={`replay-burst-row-${selectedIndex}`}
           >
             <span className="replay-field-name">BURST_EXCESS_DB</span>
-            <span className="replay-burst-row-value">
+            <span className="replay-burst-row-value num">
               {Number.isFinite(selectedChunk.replayed_fingerprint?.burst_excess_db) && selectedChunk.replayed_fingerprint?.burst_excess_db >= 0 ? (
                 <>
-                  <span className="replay-field-label">[REPLAYED]</span>{' '}
+                  <span className="replay-field-label">Replayed</span>{' '}
                   {Number(selectedChunk.replayed_fingerprint.burst_excess_db).toFixed(1)} dB
                   {selectedChunk.replayed_fingerprint?.is_burst === true ? (
                     <span
-                      className="replay-burst-badge"
+                      className="replay-burst-badge gc-badge gc-badge-warn"
                       data-testid={`replay-burst-row-badge-${selectedIndex}`}
                       style={{ marginLeft: '8px' }}
                     >
-                      BURST
+                      Burst
                     </span>
                   ) : (
                     <span
@@ -538,7 +539,7 @@ function RecordResult({ result }) {
                 </>
               ) : (
                 <>
-                  <span className="replay-field-label">[REPLAYED]</span>{' '}
+                  <span className="replay-field-label">Replayed</span>{' '}
                   <span style={{ color: 'var(--text-dim)' }}>--- dB</span>
                 </>
               )}
@@ -551,18 +552,18 @@ function RecordResult({ result }) {
 }
 
 /**
- * Results view - shows replay loading / failure / success states.
+ * Glass cockpit results cards with replay loading, failure and success states.
  */
 function ResultsView({ replayState, onBack }) {
   return (
     <div className="replay-results">
       <button
         type="button"
-        className="replay-back-link"
+        className="replay-back-link gc-button"
         data-testid="replay-back-link"
         onClick={onBack}
       >
-        ← BACK
+        ← Back
       </button>
 
       {replayState.status === 'loading' && (
@@ -571,9 +572,9 @@ function ResultsView({ replayState, onBack }) {
           data-testid="replay-loading"
           role="status"
           aria-live="polite"
-          style={{ color: 'var(--neon-amber)' }}
+          style={{ color: 'var(--warn)' }}
         >
-          REPLAYING…
+          Replaying…
         </div>
       )}
 
@@ -582,7 +583,7 @@ function ResultsView({ replayState, onBack }) {
           className="replay-state-message"
           data-testid="replay-failure"
           role="alert"
-          style={{ color: 'var(--neon-red)' }}
+          style={{ color: 'var(--alert)' }}
         >
           {replayState.message}
         </div>
@@ -590,7 +591,7 @@ function ResultsView({ replayState, onBack }) {
 
       {replayState.status === 'ok' && (
         <>
-          <div className="replay-info-line" data-testid="replay-info-line">
+          <div className="replay-info-line gc-card" data-testid="replay-info-line">
             {replayState.result?.band_resolution?.band_key ?? '---'} · {' '}
             {formatFreqMHz(replayState.result?.file_metadata?.core_frequency_hz)} · {' '}
             {replayState.result?.band_resolution?.match ?? '---'} · {' '}
@@ -608,7 +609,7 @@ function ResultsView({ replayState, onBack }) {
 }
 
 /**
- * Standalone /replay page (Phase 71).
+ * Standalone glass cockpit /replay page.
  *
  * Lets the operator pick a saved SigMF capture and replay it through
  * the fingerprint pipeline under today's band thresholds. Consists of a
@@ -648,7 +649,14 @@ export default function ReplayPage() {
       <Header />
       <main className="replay-body">
         {selectedFilename === null ? (
-          <PickerView capturesState={capturesState} onSelect={handleSelect} />
+          <section className="gc-card">
+            <div className="gc-card-header">
+              <h2 className="gc-card-title">Saved captures</h2>
+            </div>
+            <div className="gc-card-body">
+              <PickerView capturesState={capturesState} onSelect={handleSelect} />
+            </div>
+          </section>
         ) : (
           <ResultsView replayState={replayState} onBack={handleBack} />
         )}

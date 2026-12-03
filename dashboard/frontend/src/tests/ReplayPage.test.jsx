@@ -146,12 +146,13 @@ describe('ReplayPage replay hardening', () => {
     document.body.className = 'existing-theme'
     const { unmount } = render(<ReplayPage />)
     await screen.findByTestId('captures-empty')
+    expect(screen.getByRole('heading', { level: 1, name: 'Replay' })).toBeInTheDocument()
     expect(document.body.className).toBe('existing-theme')
     unmount()
     expect(document.body.className).toBe('existing-theme')
   })
 
-  it.each(['fetch', 'body'])('BACK aborts a pending %s and ignores its late result', async (phase) => {
+  it.each(['fetch', 'body'])('Back aborts a pending %s and ignores its late result', async (phase) => {
     let finishReplay
     let replaySignal
     const pending = new Promise((resolve) => { finishReplay = resolve })
@@ -220,17 +221,17 @@ describe('ReplayPage replay hardening', () => {
     await screen.findByTestId('captures-list')
     await selectFirstCapture()
     const flatness = await screen.findByTestId('replay-field-row-spectral_flatness')
-    expect(flatness).toHaveTextContent('[SAVED] --- → [REPLAYED] --- (---)')
+    expect(flatness).toHaveTextContent('Saved --- → Replayed --- (---)')
     const snr = screen.getByTestId('replay-field-row-snr_db')
-    expect(snr).toHaveTextContent('[SAVED] --- → [REPLAYED] ---')
+    expect(snr).toHaveTextContent('Saved --- → Replayed ---')
     if (missing === null) expect(snr).toHaveTextContent('(--- dB)')
     expect(snr).not.toHaveTextContent('+0.00')
     expect(flatness).not.toHaveTextContent('0.00e+')
     expect(screen.getByTestId('replay-info-line')).toHaveTextContent('--- MHz')
     if (mode === 'oneshot') {
-      expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('BURST ---dB')
+      expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('Burst ---dB')
     } else {
-      expect(screen.getByTestId('replay-burst-row-0')).toHaveTextContent('[REPLAYED] --- dB')
+      expect(screen.getByTestId('replay-burst-row-0')).toHaveTextContent('Replayed --- dB')
       expect(screen.getByTestId('burst-stat-burst-range')).toHaveTextContent('no bursts detected')
       expect(screen.getByTestId('burst-stat-full-range')).toHaveTextContent('—')
     }
@@ -255,7 +256,7 @@ describe('ReplayPage picker', () => {
     expect(columns.tagName).toBe('DIV')
     expect(columns).toHaveAttribute('aria-hidden', 'true')
     expect(Array.from(columns.children, (column) => column.textContent))
-      .toEqual(['FREQUENCY', 'DEVICE', 'CAPTURED', 'CHUNKS', 'MODE'])
+      .toEqual(['Frequency', 'Device', 'Captured', 'Chunks', 'Mode'])
     expect(Array.from(columns.children, (column) => column.className)).toEqual([
       'replay-row-freq', 'replay-row-device', 'replay-row-time',
       'replay-row-chunks', 'replay-row-mode',
@@ -349,7 +350,7 @@ describe('ReplayPage picker', () => {
     vi.stubGlobal('fetch', fetchMock)
     render(<ReplayPage />)
     expect(screen.getByRole('link', { name: 'Replay' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByTestId('captures-loading')).toHaveTextContent('LOADING CAPTURES…')
+    expect(screen.getByTestId('captures-loading')).toHaveTextContent('Loading captures…')
     await act(async () => {
       deferred.resolveJson({ captures: [] })
     })
@@ -360,7 +361,7 @@ describe('ReplayPage picker', () => {
     vi.stubGlobal('fetch', mockFetchCaptures())
     render(<ReplayPage />)
     await waitFor(() => expect(screen.getByTestId('captures-empty')).toBeInTheDocument())
-    expect(screen.getByTestId('captures-empty')).toHaveTextContent('NO CAPTURES RECORDED YET')
+    expect(screen.getByTestId('captures-empty')).toHaveTextContent('No captures recorded yet')
   })
 
   it('renders the failure state when /api/captures fails', async () => {
@@ -467,7 +468,7 @@ describe('ReplayPage results view — one-shot', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-info-line')).toBeInTheDocument())
     expect(screen.getByTestId('replay-info-line')).toHaveTextContent('fm_broadcast · 98.0 MHz · exact · hackrf_base')
-    expect(screen.getByText('EXACT MATCH')).toBeInTheDocument()
+    expect(screen.getByText('Exact match')).toBeInTheDocument()
     const expectedFields = [
       'peak_freq_hz',
       'peak_power_db',
@@ -589,7 +590,7 @@ describe('ReplayPage results view — record-mode', () => {
       fireEvent.click(screen.getByTestId('replay-chunk-cell-2'))
     })
     await waitFor(() => expect(screen.getByTestId('replay-chunk-detail')).toBeInTheDocument())
-    expect(screen.getByText('CHUNK 3 DETAIL')).toBeInTheDocument()
+    expect(screen.getByText('Chunk 3 detail')).toBeInTheDocument()
     const expectedFields = [
       'peak_freq_hz',
       'peak_power_db',
@@ -638,8 +639,8 @@ describe('ReplayPage results view — record-mode', () => {
     })
     await waitFor(() => expect(screen.getByTestId('replay-chunk-detail')).toBeInTheDocument())
     const snrRow = screen.getByTestId('replay-field-row-snr_db')
-    expect(snrRow).toHaveTextContent('[SAVED] 25 → [REPLAYED] 30.5 (+5.50 dB)')
-    expect(snrRow.style.color).toBe('var(--neon-red)')
+    expect(snrRow).toHaveTextContent('Saved 25 → Replayed 30.5 (+5.50 dB)')
+    expect(snrRow.style.color).toBe('var(--alert)')
   })
 })
 
@@ -649,7 +650,7 @@ describe('ReplayPage back navigation and failures', () => {
     document.body.className = ''
   })
 
-  it('clicking BACK returns to the picker without a page reload', async () => {
+  it('clicking Back returns to the picker without a page reload', async () => {
     const fetchMock = vi.fn((url) => {
       if (url === '/api/captures') {
         return Promise.resolve({
@@ -684,7 +685,7 @@ describe('ReplayPage back navigation and failures', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3) // captures + replay + refetch-captures, no page reload
   })
 
-  it('refetches /api/captures when BACK is pressed', async () => {
+  it('refetches /api/captures when Back is pressed', async () => {
     const fetchMock = vi.fn((url) => {
       if (url === '/api/captures') {
         return Promise.resolve({
@@ -875,7 +876,7 @@ describe('ReplayPage burst fade overlay', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-record-result')).toBeInTheDocument())
     const cell = screen.getByTestId('replay-chunk-cell-0')
-    expect(cell.style.backgroundColor).toBe('var(--neon-green)')
+    expect(cell.style.backgroundColor).toBe('var(--ok)')
     expect(cell.style.boxShadow).toBeFalsy()
     expect(cell).toHaveAttribute('title', 'Chunk 1: matched')
   })
@@ -888,8 +889,8 @@ describe('ReplayPage burst fade overlay', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-record-result')).toBeInTheDocument())
     const cell = screen.getByTestId('replay-chunk-cell-0')
-    expect(cell.style.backgroundColor).not.toBe('var(--neon-green)')
-    expect(cell.style.backgroundColor).toBe('var(--neon-amber)')
+    expect(cell.style.backgroundColor).not.toBe('var(--ok)')
+    expect(cell.style.backgroundColor).toBe('var(--warn)')
     expect(cell).toHaveAttribute('title', 'Chunk 1: matched · burst 1.00')
   })
 
@@ -902,10 +903,10 @@ describe('ReplayPage burst fade overlay', () => {
     await waitFor(() => expect(screen.getByTestId('replay-record-result')).toBeInTheDocument())
     const cell = screen.getByTestId('replay-chunk-cell-0')
     // interpolateBurstColour() at t=0.5:
-    // r = round(0 * 0.5 + 255 * 0.5) = 128
-    // g = round(255 * 0.5 + 204 * 0.5) = 230
-    // b = round(136 * 0.5 + 0 * 0.5) = 68
-    expect(cell.style.backgroundColor).toBe('rgb(128, 230, 68)')
+    // r = round(61 * 0.5 + 242 * 0.5) = 152
+    // g = round(220 * 0.5 + 181 * 0.5) = 201
+    // b = round(151 * 0.5 + 68 * 0.5) = 110
+    expect(cell.style.backgroundColor).toBe('rgb(152, 201, 110)')
     expect(cell.style.boxShadow).toBeFalsy()
     expect(cell).toHaveAttribute('title', 'Chunk 1: matched · burst 0.50')
   })
@@ -918,7 +919,7 @@ describe('ReplayPage burst fade overlay', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-record-result')).toBeInTheDocument())
     const cell = screen.getByTestId('replay-chunk-cell-0')
-    expect(cell.style.backgroundColor).toBe('var(--neon-red)')
+    expect(cell.style.backgroundColor).toBe('var(--alert)')
     expect(cell.style.boxShadow).toBeFalsy()
     expect(cell).toHaveAttribute('title', 'Chunk 1: mismatched')
   })
@@ -931,8 +932,8 @@ describe('ReplayPage burst fade overlay', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-record-result')).toBeInTheDocument())
     const cell = screen.getByTestId('replay-chunk-cell-0')
-    expect(cell.style.backgroundColor).toBe('var(--neon-red)')
-    expect(cell.style.boxShadow).toContain('var(--neon-amber)')
+    expect(cell.style.backgroundColor).toBe('var(--alert)')
+    expect(cell.style.boxShadow).toContain('var(--warn)')
     expect(cell).toHaveAttribute('title', 'Chunk 1: mismatched · burst 1.00')
   })
 
@@ -953,7 +954,7 @@ describe('ReplayPage burst fade overlay', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-oneshot-result')).toBeInTheDocument())
     const badge = screen.getByTestId('replay-burst-badge')
-    expect(badge).toHaveTextContent('BURST')
+    expect(badge).toHaveTextContent('Burst')
     expect(badge).toHaveTextContent('8.6dB')
   })
 
@@ -964,7 +965,7 @@ describe('ReplayPage burst fade overlay', () => {
     await waitFor(() => expect(screen.getByTestId('captures-list')).toBeInTheDocument())
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-oneshot-result')).toBeInTheDocument())
-    expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('BURST 11.3dB')
+    expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('Burst 11.3dB')
   })
 
   it('OneShotResult badge falls back to ---dB when burst_excess_db is non-finite', async () => {
@@ -974,7 +975,7 @@ describe('ReplayPage burst fade overlay', () => {
     await waitFor(() => expect(screen.getByTestId('captures-list')).toBeInTheDocument())
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-oneshot-result')).toBeInTheDocument())
-    expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('BURST ---dB')
+    expect(screen.getByTestId('replay-burst-badge')).toHaveTextContent('Burst ---dB')
   })
 })
 
@@ -1005,14 +1006,14 @@ describe('ReplayPage burst analysis panel', () => {
     })
     await waitFor(() => expect(screen.getByTestId('replay-chunk-detail')).toBeInTheDocument())
     const snrRow = screen.getByTestId('replay-field-row-snr_db')
-    expect(snrRow).toHaveTextContent('[SAVED]')
-    expect(snrRow).toHaveTextContent('[REPLAYED]')
+    expect(snrRow).toHaveTextContent('Saved')
+    expect(snrRow).toHaveTextContent('Replayed')
     const peakRow = screen.getByTestId('replay-field-row-peak_freq_hz')
-    expect(peakRow).toHaveTextContent('[SAVED]')
-    expect(peakRow).toHaveTextContent('[REPLAYED]')
+    expect(peakRow).toHaveTextContent('Saved')
+    expect(peakRow).toHaveTextContent('Replayed')
   })
 
-  it('Burst row shows BURST pill when is_burst is true', async () => {
+  it('Burst row shows Burst pill when is_burst is true', async () => {
     const result = buildRecordResult(1, -1, { 0: { is_burst: true, burst_excess_db: 8.0 } })
     vi.stubGlobal('fetch', mockFetchForCaptureAndReplay(RECORD_CAPTURE_ENTRY, result))
     render(<ReplayPage />)
@@ -1020,7 +1021,7 @@ describe('ReplayPage burst analysis panel', () => {
     await selectFirstCapture()
     await waitFor(() => expect(screen.getByTestId('replay-chunk-detail')).toBeInTheDocument())
     expect(screen.getByTestId('replay-burst-row-0')).toHaveTextContent('8.0 dB')
-    expect(screen.getByTestId('replay-burst-row-badge-0')).toHaveTextContent('BURST')
+    expect(screen.getByTestId('replay-burst-row-badge-0')).toHaveTextContent('Burst')
   })
 
   it('Burst row shows below-threshold note when is_burst is false', async () => {
@@ -1112,10 +1113,10 @@ describe('ReplayPage burst analysis panel', () => {
     expect(screen.getByTestId('burst-stat-full-range')).toBeInTheDocument()
     // Verify each card has the expected label-value structure
     const countCard = screen.getByTestId('burst-stat-count')
-    expect(countCard.querySelector('.replay-burst-stat-label')).toHaveTextContent('BURSTS DETECTED')
+    expect(countCard.querySelector('.replay-burst-stat-label')).toHaveTextContent('Bursts detected')
     expect(countCard.querySelector('.replay-burst-stat-value')).toBeInTheDocument()
     const fullRangeCard = screen.getByTestId('burst-stat-full-range')
-    expect(fullRangeCard.querySelector('.replay-burst-stat-label')).toHaveTextContent('FULL RANGE')
+    expect(fullRangeCard.querySelector('.replay-burst-stat-label')).toHaveTextContent('Full range')
     // Confirm the full-range card has the secondary/muted modifier class
     expect(fullRangeCard.classList.contains('replay-burst-stat-card-secondary')).toBe(true)
   })
