@@ -1,5 +1,5 @@
 """
-Tests for tools/capture_to_vectorstore.py
+Tests for tools/capture/store.py
 
 Capture tests mock both hardware paths and use temporary ChromaDB stores.
 Console tests use fake SoapySDR bindings and restore logging after each case.
@@ -20,8 +20,9 @@ from unittest.mock import MagicMock, call, patch
 
 from embeddings.store import SignalStore
 from dashboard.shared_state import BAND_PROFILES
-from tools import _console, capture_to_vectorstore
-from tools.capture_to_vectorstore import (
+from tools import _console
+from tools.capture import store as capture_store
+from tools.capture.store import (
     ANTENNA_PROFILES,
     CAPTURE_TARGETS,
     build_metadata,
@@ -31,12 +32,12 @@ from tools.capture_to_vectorstore import (
 
 @pytest.fixture(autouse=True)
 def restore_console_logging() -> Iterator[None]:
-    """Restore pytest's handlers and logger levels after CLI logging setup."""
+    """Restore handlers and capture-module logger levels after setup."""
     root = logging.getLogger()
     handlers, root_level = root.handlers[:], root.level
     names = (
-        capture_to_vectorstore.__name__, "core", "embeddings", "llm",
-        "tools", "chromadb",
+        capture_store.__name__, "core", "embeddings", "llm",
+        "tools", "tools.capture._common", "chromadb",
     )
     levels = {name: logging.getLogger(name).level for name in names}
     try:
@@ -125,16 +126,16 @@ def test_one_band_captures_five_records(tmp_path: Path) -> None:
     The constant IQ fixture is noise-shaped, so mock the gate to isolate storage.
     """
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     target = next(t for t in CAPTURE_TARGETS if t["label"] == "FM_broadcast")
 
     samples = np.ones(target["num_samples"], dtype=np.complex64)
 
     with (
-        patch("tools.capture_to_vectorstore.capture_iq", return_value=samples),
-        patch("tools.capture_to_vectorstore.time.sleep") as mock_sleep,
+        patch("tools.capture.store.capture_iq", return_value=samples),
+        patch("tools.capture.store.time.sleep") as mock_sleep,
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier.is_noise_shaped",
+            "tools.capture.store.SignalClassifier.is_noise_shaped",
             return_value=False,
         ),
     ):
@@ -161,9 +162,9 @@ def test_runtime_error_stops_band_at_first_failure(
 
     A later capture would succeed, but must never be attempted for this band.
     """
-    capture_to_vectorstore._configure_console_logging(False)
+    capture_store._configure_console_logging(False, capture_store.__name__)
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     target = next(t for t in CAPTURE_TARGETS if t["label"] == "Aviation_VHF")
     samples = np.ones(target["num_samples"], dtype=np.complex64)
 
@@ -178,9 +179,9 @@ def test_runtime_error_stops_band_at_first_failure(
         return samples
 
     with (
-        patch("tools.capture_to_vectorstore.capture_iq", side_effect=flaky_capture),
+        patch("tools.capture.store.capture_iq", side_effect=flaky_capture),
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier.is_noise_shaped",
+            "tools.capture.store.SignalClassifier.is_noise_shaped",
             return_value=False,
         ),
     ):
@@ -214,20 +215,17 @@ def test_wipe_flag_deletes_collection(tmp_path: Path) -> None:
         return mock_store
 
     with (
-        # Mirror every attribute main() reads, with the production defaults
-        # from _parse_args(), including quiet output and unset overrides.
-        patch("tools.capture_to_vectorstore._parse_args", return_value=argparse.Namespace(
-            wipe=True, device="hackrf", band=None, freq_mhz=None, captures=None,
-            verbose=False,
-        )),
-        patch("tools.capture_to_vectorstore.Path", return_value=tmp_path),
-        patch("tools.capture_to_vectorstore._quiet_soapy_info_logs"),
-        patch("tools.capture_to_vectorstore.SignalStore", side_effect=fresh_mock),
-        patch("tools.capture_to_vectorstore.SpectrumEmbedder"),
-        patch("tools.capture_to_vectorstore._select_antenna", return_value=("1", ANTENNA_PROFILES["1"])),
-        patch("tools.capture_to_vectorstore.run_capture_loop", return_value=0) as mock_loop,
+        patch("tools.capture.store.Path", return_value=tmp_path),
+        patch("tools.capture.store._quiet_soapy_info_logs"),
+        patch("tools.capture.store.SignalStore", side_effect=fresh_mock),
+        patch("tools.capture.store.SpectrumEmbedder"),
+        patch("tools.capture.store._select_antenna", return_value=("1", ANTENNA_PROFILES["1"])),
+        patch("tools.capture.store.run_capture_loop", return_value=0) as mock_loop,
     ):
-        capture_to_vectorstore.main()
+        capture_store.run(argparse.Namespace(
+            wipe=True, device="hackrf", band=None, freq_mhz=None,
+            captures=None, verbose=False,
+        ))
 
     assert mock_store.delete_collection.call_count == 1
     assert mock_loop.call_count == 1
@@ -236,7 +234,7 @@ def test_wipe_flag_deletes_collection(tmp_path: Path) -> None:
 def test_ctrl_c_at_band_card_skips_band(tmp_path: Path) -> None:
     """Skip the card's sole prompt without attempting any capture."""
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     target = next(t for t in CAPTURE_TARGETS if t["label"] == "ADS_B")
     samples = np.ones(target["num_samples"], dtype=np.complex64)
 
@@ -249,7 +247,7 @@ def test_ctrl_c_at_band_card_skips_band(tmp_path: Path) -> None:
         raise KeyboardInterrupt
 
     with patch(
-        "tools.capture_to_vectorstore.capture_iq", return_value=samples,
+        "tools.capture.store.capture_iq", return_value=samples,
     ) as capture:
         captured = run_capture_loop(
             store=store,
@@ -273,12 +271,12 @@ def test_signal_threshold_passed_and_stored(tmp_path: Path) -> None:
     the noise gate so the constant IQ fixture reaches metadata storage.
     """
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     target = next(t for t in CAPTURE_TARGETS if t["label"] == "APRS")
     samples = np.ones(target["num_samples"], dtype=np.complex64)
     expected_threshold = target["signal_threshold_db"]
 
-    real_fingerprint_spectrum = capture_to_vectorstore.fingerprint_spectrum
+    real_fingerprint_spectrum = capture_store.fingerprint_spectrum
     seen_thresholds = []
 
     def threshold_checking_fingerprint(psd_result, signal_threshold_db=None, trace_key='psd_db'):
@@ -286,10 +284,10 @@ def test_signal_threshold_passed_and_stored(tmp_path: Path) -> None:
         return real_fingerprint_spectrum(psd_result, signal_threshold_db=signal_threshold_db, trace_key=trace_key)
 
     with (
-        patch("tools.capture_to_vectorstore.capture_iq", return_value=samples),
-        patch("tools.capture_to_vectorstore.fingerprint_spectrum", side_effect=threshold_checking_fingerprint),
+        patch("tools.capture.store.capture_iq", return_value=samples),
+        patch("tools.capture.store.fingerprint_spectrum", side_effect=threshold_checking_fingerprint),
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier.is_noise_shaped",
+            "tools.capture.store.SignalClassifier.is_noise_shaped",
             return_value=False,
         ),
     ):
@@ -341,11 +339,11 @@ def test_trace_key_forwarded_to_fingerprint_spectrum(tmp_path: Path) -> None:
     fingerprint wrapper still records the trace_key argument passed by the loop.
     """
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     adsb_target = next(t for t in CAPTURE_TARGETS if t["label"] == "ADS_B")
     samples = np.ones(adsb_target["num_samples"], dtype=np.complex64)
 
-    real_fingerprint_spectrum = capture_to_vectorstore.fingerprint_spectrum
+    real_fingerprint_spectrum = capture_store.fingerprint_spectrum
     seen_trace_keys = []
 
     def trace_key_checking_fingerprint(psd_result, signal_threshold_db=None, trace_key='psd_db'):
@@ -353,10 +351,10 @@ def test_trace_key_forwarded_to_fingerprint_spectrum(tmp_path: Path) -> None:
         return real_fingerprint_spectrum(psd_result, signal_threshold_db=signal_threshold_db, trace_key=trace_key)
 
     with (
-        patch("tools.capture_to_vectorstore.capture_iq", return_value=samples),
-        patch("tools.capture_to_vectorstore.fingerprint_spectrum", side_effect=trace_key_checking_fingerprint),
+        patch("tools.capture.store.capture_iq", return_value=samples),
+        patch("tools.capture.store.fingerprint_spectrum", side_effect=trace_key_checking_fingerprint),
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier.is_noise_shaped",
+            "tools.capture.store.SignalClassifier.is_noise_shaped",
             return_value=False,
         ),
     ):
@@ -380,11 +378,11 @@ def test_trace_key_defaults_to_psd_db_for_non_adsb(tmp_path: Path) -> None:
     fingerprint wrapper still records the trace_key argument passed by the loop.
     """
     store = SignalStore(str(tmp_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     fm_target = next(t for t in CAPTURE_TARGETS if t["label"] == "FM_broadcast")
     samples = np.ones(fm_target["num_samples"], dtype=np.complex64)
 
-    real_fingerprint_spectrum = capture_to_vectorstore.fingerprint_spectrum
+    real_fingerprint_spectrum = capture_store.fingerprint_spectrum
     seen_trace_keys = []
 
     def trace_key_checking_fingerprint(psd_result, signal_threshold_db=None, trace_key='psd_db'):
@@ -392,10 +390,10 @@ def test_trace_key_defaults_to_psd_db_for_non_adsb(tmp_path: Path) -> None:
         return real_fingerprint_spectrum(psd_result, signal_threshold_db=signal_threshold_db, trace_key=trace_key)
 
     with (
-        patch("tools.capture_to_vectorstore.capture_iq", return_value=samples),
-        patch("tools.capture_to_vectorstore.fingerprint_spectrum", side_effect=trace_key_checking_fingerprint),
+        patch("tools.capture.store.capture_iq", return_value=samples),
+        patch("tools.capture.store.fingerprint_spectrum", side_effect=trace_key_checking_fingerprint),
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier.is_noise_shaped",
+            "tools.capture.store.SignalClassifier.is_noise_shaped",
             return_value=False,
         ),
     ):
@@ -424,21 +422,21 @@ def test_noise_shaped_captures_are_skipped(
         t for t in CAPTURE_TARGETS if t["label"] == "FM_broadcast"
     ))
     target.update(captures=3, num_samples=8)
-    embedder = MagicMock(spec=capture_to_vectorstore.SpectrumEmbedder)
+    embedder = MagicMock(spec=capture_store.SpectrumEmbedder)
     with (
         patch(
-            "tools.capture_to_vectorstore.capture_iq", return_value=np.ones(8),
+            "tools.capture.store.capture_iq", return_value=np.ones(8),
         ),
-        patch("tools.capture_to_vectorstore.compute_psd", return_value={}),
+        patch("tools.capture.store.compute_psd", return_value={}),
         patch(
-            "tools.capture_to_vectorstore.fingerprint_spectrum", return_value={
+            "tools.capture.store.fingerprint_spectrum", return_value={
                 "occupied_bins": occupied_bins, "spectral_flatness": 0.95,
             },
         ),
-        patch("tools.capture_to_vectorstore.build_metadata") as metadata,
+        patch("tools.capture.store.build_metadata") as metadata,
         patch(
-            "tools.capture_to_vectorstore.SignalClassifier",
-            wraps=capture_to_vectorstore.SignalClassifier,
+            "tools.capture.store.SignalClassifier",
+            wraps=capture_store.SignalClassifier,
         ) as classifier,
     ):
         sleep = MagicMock()
@@ -479,16 +477,16 @@ def test_non_noise_fingerprint_is_stored(
     }
     with (
         patch(
-            "tools.capture_to_vectorstore.capture_iq", return_value=np.ones(8),
+            "tools.capture.store.capture_iq", return_value=np.ones(8),
         ),
-        patch("tools.capture_to_vectorstore.compute_psd", return_value={}),
+        patch("tools.capture.store.compute_psd", return_value={}),
         patch(
-            "tools.capture_to_vectorstore.fingerprint_spectrum",
+            "tools.capture.store.fingerprint_spectrum",
             return_value=fingerprint,
         ),
     ):
         captured = run_capture_loop(
-            store, capture_to_vectorstore.SpectrumEmbedder(), [target],
+            store, capture_store.SpectrumEmbedder(), [target],
             "Test antenna", input_func=lambda _prompt: "",
             sleep_func=lambda _seconds: None,
         )
@@ -503,7 +501,7 @@ def test_non_noise_fingerprint_is_stored(
 def console_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> dict:
-    """Exercise the real console workflow with fake RF and a temporary store.
+    """Supply parsed options to the console workflow with fake RF and a store.
 
     Keep storage and embedding real, seed one record, shorten each band to
     two captures and replace every wait and hardware entry point. Choose the
@@ -517,7 +515,7 @@ def console_capture(
     }
     store_path = tmp_path / "store"
     store = SignalStore(str(store_path))
-    embedder = capture_to_vectorstore.SpectrumEmbedder()
+    embedder = capture_store.SpectrumEmbedder()
     store.add({
         "id": "prior", "embedding": embedder.embed(fingerprint),
         "metadata": build_metadata(
@@ -539,24 +537,23 @@ def console_capture(
     soapy.SOAPY_SDR_WARNING = 4
     soapy.SoapySDR_setLogLevel = MagicMock()
     monkeypatch.setitem(sys.modules, "SoapySDR", soapy)
-    monkeypatch.setattr(capture_to_vectorstore, "CAPTURE_TARGETS", targets)
-    monkeypatch.setattr(capture_to_vectorstore, "_parse_args", lambda: args)
+    monkeypatch.setattr(capture_store, "CAPTURE_TARGETS", targets)
     monkeypatch.setattr(
-        capture_to_vectorstore, "Path", lambda _path: store_path,
+        capture_store, "Path", lambda _path: store_path,
     )
-    monkeypatch.setattr(capture_to_vectorstore, "capture_iq", capture)
+    monkeypatch.setattr(capture_store, "capture_iq", capture)
     monkeypatch.setattr(
-        capture_to_vectorstore, "capture_iq_pluto", pluto_capture,
-    )
-    monkeypatch.setattr(
-        capture_to_vectorstore, "compute_psd", MagicMock(return_value={}),
+        capture_store, "capture_iq_pluto", pluto_capture,
     )
     monkeypatch.setattr(
-        capture_to_vectorstore, "fingerprint_spectrum", fingerprint_mock,
+        capture_store, "compute_psd", MagicMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        capture_store, "fingerprint_spectrum", fingerprint_mock,
     )
     monkeypatch.setattr("builtins.input", prompt)
     monkeypatch.setattr(
-        capture_to_vectorstore, "run_capture_loop",
+        capture_store, "run_capture_loop",
         partial(run_capture_loop, sleep_func=sleep),
     )
     return {
@@ -663,7 +660,7 @@ def test_console_logging_and_plain_output(
         return original
 
     console_capture["fingerprint_mock"].side_effect = fingerprint_with_logs
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr()
     assert (
         "✓ capture 1/2 stored · peak -30.00 dB · SNR 20.00 dB · margin 2.00 dB"
@@ -694,7 +691,7 @@ def test_tty_capture_details_and_colour(
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(sys, "stdout", stream)
     console_capture["args"].verbose = verbose
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = stream.getvalue()
     assert "\x1b[" in output
     assert ("capture 1/2 stored" in output) == verbose
@@ -710,7 +707,7 @@ def test_verbose_noise_measurements(
     console_capture["fingerprint_mock"].return_value = {
         "occupied_bins": 1, "spectral_flatness": 0.95,
     }
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr()
     assert "occupied_bins=1, spectral_flatness=0.950000" in output.out
     assert "Skipped noise-shaped capture" in output.err
@@ -730,7 +727,7 @@ def test_no_new_captures_exits_with_recovery_advice(
     ]
     capture.side_effect = RuntimeError("receiver unavailable")
     with pytest.raises(SystemExit) as error:
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     assert error.value.code == 1
     output = capsys.readouterr()
     box_text = " ".join(line.strip("│ ") for line in output.out.splitlines())
@@ -783,12 +780,12 @@ def test_nonfatal_empty_and_partial_runs_complete(
             np.ones(8), RuntimeError("later capture failed"),
             RuntimeError("next band failed"),
         ]
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr().out
     assert "Capture complete" in output
     assert "No new captures" not in output
     assert (
-        "→ Next: ./mimir tool calibrate_thresholds --device hackrf"
+        "→ Next: ./mimir tool capture calibrate --device hackrf"
     ) in output
     if outcome in ("noise", "skipped"):
         assert console_capture["store"].count() == 1
@@ -815,7 +812,7 @@ def test_capture_complete_header_and_counts(
         lambda **_: os.terminal_size((80, 24)),
     )
     console_capture["args"].device = device
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr().out
     # Check the header separately so card antenna rows cannot hide a repeat.
     header = output.split("╭─ Mimir", 1)[1].split("╰", 1)[0]
@@ -837,7 +834,7 @@ def test_capture_complete_header_and_counts(
     assert "Capture complete" in output
     assert "1 → 5 records" in output
     assert (
-        f"→ Next: ./mimir tool calibrate_thresholds --device {device}"
+        f"→ Next: ./mimir tool capture calibrate --device {device}"
     ) in output
     if device == "pluto":
         assert "outside Pluto's range" in box_body
@@ -866,7 +863,7 @@ def test_setup_error_box(
     for name, value in options.items():
         setattr(console_capture["args"], name, value)
     with pytest.raises(SystemExit) as error:
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     assert error.value.code == 1
     output = capsys.readouterr().out
     assert "╭─ Setup error" in output
@@ -881,7 +878,7 @@ def test_header_uses_validated_overrides(
     """Show the final band and override notes after antenna selection."""
     args = console_capture["args"]
     args.band, args.freq_mhz, args.captures = "adsb", 1090.0, 1
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr().out
     header = output[output.index("╭─ Mimir"):output.index("╭─ [1/1]")]
     assert "Bands" in header and "ADS_B" in header
@@ -907,7 +904,7 @@ def test_quiet_soapy_info_logs(
     setattr(soapy, setter_name, setter)
     soapy.SOAPY_SDR_WARNING = 4
     monkeypatch.setitem(sys.modules, "SoapySDR", soapy)
-    capture_to_vectorstore._quiet_soapy_info_logs()
+    capture_store._quiet_soapy_info_logs()
     setter.assert_called_once_with(4)
 
 
@@ -927,30 +924,27 @@ def test_quiet_soapy_missing_controls(
         sys.modules, "SoapySDR", None if missing == "module" else soapy,
     )
     with caplog.at_level(
-        logging.DEBUG, logger=capture_to_vectorstore.__name__,
+        logging.DEBUG, logger="tools.capture._common",
     ):
-        capture_to_vectorstore._quiet_soapy_info_logs()
+        capture_store._quiet_soapy_info_logs()
     setter.assert_not_called()
     assert "leaving" in caplog.text
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_parse_verbose_flag(
-    monkeypatch: pytest.MonkeyPatch, verbose: bool,
-) -> None:
-    """Default to quiet logs and enable details with the explicit CLI flag."""
-    monkeypatch.setattr(
-        sys, "argv", ["capture_to_vectorstore"]
-        + (["--verbose"] if verbose else []),
-    )
-    assert capture_to_vectorstore._parse_args().verbose == verbose
+def test_parse_verbose_flag(verbose: bool) -> None:
+    """Default to quiet output and register the explicit verbose flag."""
+    parser = argparse.ArgumentParser()
+    capture_store.add_arguments(parser)
+    args = parser.parse_args(["--verbose"] if verbose else [])
+    assert args.verbose == verbose
 
 
 def test_default_logging_hides_warnings(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Suppress default WARNING and INFO records with a null handler."""
-    capture_to_vectorstore._configure_console_logging(False)
+    capture_store._configure_console_logging(False, capture_store.__name__)
     root = logging.getLogger()
     assert len(root.handlers) == 1
     assert isinstance(root.handlers[0], logging.NullHandler)
@@ -991,7 +985,7 @@ def test_wiped_header_uses_empty_store_count(
 ) -> None:
     """Display post-wipe record counts in both the header and final summary."""
     console_capture["args"].wipe = True
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     output = capsys.readouterr().out
     assert "╭─ Wipe vector store" in output
     assert "Vector store wiped and reinitialised." in output
@@ -1033,7 +1027,7 @@ def test_pluto_setup_errors_render_boxes(
         )
         expected = "missing 'gain_db' or 'signal_threshold_db'"
     with pytest.raises(SystemExit) as error:
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     assert error.value.code == 1
     output = capsys.readouterr().out
     text = " ".join(line.strip("│ ") for line in output.splitlines())
@@ -1056,10 +1050,10 @@ def test_pluto_antenna_choices_apply_to_both_bands(
     console_capture["args"].device = "pluto"
     console_capture["prompt"].side_effect = [choice, "", ""]
     with patch.object(
-        capture_to_vectorstore, "run_capture_loop",
-        wraps=capture_to_vectorstore.run_capture_loop,
+        capture_store, "run_capture_loop",
+        wraps=capture_store.run_capture_loop,
     ) as loop:
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     assert loop.call_args.kwargs["antenna_name"] == antenna_name
     metadatas = console_capture["store"].get_all_embeddings()["metadatas"]
     live = [
@@ -1089,7 +1083,7 @@ def test_pluto_antenna_invalid_input_reasks(
     """Reject old profile number 3 and other invalid Pluto menu input."""
     console_capture["args"].device = "pluto"
     console_capture["prompt"].side_effect = [invalid, "2", "", ""]
-    capture_to_vectorstore.main()
+    capture_store.run(console_capture["args"])
     assert console_capture["prompt"].call_args_list[:2] == [
         call("  Choose 1 or 2 (Ctrl+C to cancel): "),
         call("  Choose 1 or 2 (Ctrl+C to cancel): "),
@@ -1103,10 +1097,10 @@ def test_pluto_antenna_interrupt_cancels(console_capture: dict) -> None:
     console_capture["args"].device = "pluto"
     console_capture["prompt"].side_effect = KeyboardInterrupt
     with (
-        patch.object(capture_to_vectorstore.logger, "info") as log,
+        patch.object(capture_store.logger, "info") as log,
         pytest.raises(SystemExit) as error,
     ):
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     assert error.value.code == 0
     log.assert_any_call("User aborted Pluto capture at antenna selection")
     console_capture["capture"].assert_not_called()
@@ -1122,7 +1116,7 @@ def test_hackrf_antenna_wording_and_reask(
     """Explain HackRF antenna selection for the run and re-ask invalid input."""
     prompt = MagicMock(side_effect=["invalid", choice])
     monkeypatch.setattr("builtins.input", prompt)
-    key, profile = capture_to_vectorstore._select_antenna()
+    key, profile = capture_store._select_antenna()
     assert key == choice
     assert profile is ANTENNA_PROFILES[choice]
     assert prompt.call_args_list == [
@@ -1145,10 +1139,10 @@ def test_hackrf_antenna_interrupt_cancels(
         "builtins.input", MagicMock(side_effect=KeyboardInterrupt),
     )
     with (
-        patch.object(capture_to_vectorstore.logger, "info") as log,
+        patch.object(capture_store.logger, "info") as log,
         pytest.raises(SystemExit) as error,
     ):
-        capture_to_vectorstore._select_antenna()
+        capture_store._select_antenna()
     assert error.value.code == 0
     log.assert_called_once_with("User aborted capture at antenna selection")
 
@@ -1175,7 +1169,7 @@ def test_band_antenna_hints_are_aligned_plain_advice(
     target = next(t for t in console_capture["targets"] if t["label"] == label)
     prompt = MagicMock(return_value="")
     with patch.object(
-        capture_to_vectorstore, "box", wraps=_console.box,
+        capture_store, "box", wraps=_console.box,
     ) as box:
         count = run_capture_loop(
             console_capture["store"], console_capture["embedder"], [target],
@@ -1226,9 +1220,9 @@ def test_header_and_card_rows_fit_standard_box(
     console_capture["prompt"].return_value = displayed_choice
     monkeypatch.setenv("NO_COLOR", "1")
     with patch.object(
-        capture_to_vectorstore, "box", wraps=_console.box,
+        capture_store, "box", wraps=_console.box,
     ) as box:
-        capture_to_vectorstore.main()
+        capture_store.run(console_capture["args"])
     for captured_call in box.call_args_list:
         title, rows = captured_call.args[:2]
         if title.startswith("Mimir") or title.startswith("["):

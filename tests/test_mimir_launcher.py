@@ -285,6 +285,35 @@ def test_diagnose_package_tool_arguments(fake_repo: Path) -> None:
     assert result.stdout.index(warning) < result.stdout.index("Press Enter")
 
 
+@pytest.mark.parametrize("command", ["calibrate", "store"])
+def test_capture_package_tool_arguments(fake_repo: Path, command: str) -> None:
+    """List capture as an SDR package and forward subcommands to inert Python."""
+    package = fake_repo / "tools/capture"
+    package.mkdir()
+    (package / "__main__.py").touch()
+    listing = run_launcher(fake_repo, "tool")
+    assert listing.returncode == 0
+    assert listing.stdout.splitlines() == [
+        "  calibrate_thresholds (uses the SDR)",
+        "  capture (uses the SDR)",
+        "  inspect_snr",
+        "  vectors",
+    ]
+
+    result = run_launcher(
+        fake_repo, "tool", "capture", command,
+        "--device", "pluto", "--verbose", stdin="\n",
+    )
+    assert result.returncode == 0
+    assert recorded_arguments(fake_repo) == [
+        "-s", "-m", "tools.capture", command,
+        "--device", "pluto", "--verbose",
+    ]
+    warning = "This tool opens the SDR (receive only)."
+    assert warning in result.stdout
+    assert result.stdout.index(warning) < result.stdout.index("Press Enter")
+
+
 def test_demo_auto_pick(fake_repo: Path) -> None:
     """Choose the newest complete cached capture over incomplete ones."""
     add_capture(fake_repo, "older", 100)

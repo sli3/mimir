@@ -1,4 +1,4 @@
-"""Tests for tools/calibrate_thresholds.py
+"""Tests for tools/capture/calibrate.py
 
 Guard tests that verify CALIBRATION_TARGETS stays in sync with
 BAND_PROFILES, unit tests for threshold derivation and cross-session merging,
@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import argparse
 import io
 import itertools
 import logging
@@ -22,9 +23,10 @@ import pytest
 
 from dashboard.shared_state import BAND_PROFILES
 from embeddings.store import SignalStore
-from tools import _console, calibrate_thresholds
+from tools import _console
+from tools.capture import calibrate
 from tools._console import Spinner
-from tools.calibrate_thresholds import (
+from tools.capture.calibrate import (
     CALIBRATION_TARGETS,
     CROSS_TYPE_MIN_FLOOR,
     SEPARABILITY_FACTOR,
@@ -53,12 +55,12 @@ LABEL_TO_KEY = {
 
 @pytest.fixture(autouse=True)
 def restore_console_logging() -> Iterator[None]:
-    """Restore pytest's handlers and logger levels after CLI logging setup."""
+    """Restore handlers and capture-module logger levels after setup."""
     root = logging.getLogger()
     handlers, root_level = root.handlers[:], root.level
     names = (
-        calibrate_thresholds.__name__, "core", "embeddings", "llm", "tools",
-        "chromadb",
+        calibrate.__name__, "core", "embeddings", "llm", "tools",
+        "tools.capture._common", "chromadb",
     )
     levels = {name: logging.getLogger(name).level for name in names}
     try:
@@ -255,9 +257,9 @@ def test_find_cross_type_min_pair_reports_actual_minimum():
 
 
 def test_classify_distance_pairs_partitions_all_three_buckets():
-    """Step G in main() prints len(cross_type_pairs); the helper must actually
+    """Step G in run() prints len(cross_type_pairs); the helper must actually
     build the cross-type list. Regression guard for the NameError that shipped
-    when the cross-type branch was dropped from the inline loop in main().
+    when the cross-type branch was dropped from the inline loop in run().
 
     The (n1, n2) pair is same-type under the original loop's `is_same_type =
     a_label == b_label` rule (both endpoints are "noise_floor") and therefore
@@ -501,50 +503,47 @@ def test_band_replacement_requires_every_capture(
         "success": [samples, samples],
         "interrupted": [samples, KeyboardInterrupt()],
     }
-    monkeypatch.setattr(
-        "sys.argv", ["calibrate_thresholds.py", "--device", device],
-    )
     monkeypatch.setattr("builtins.input", lambda _prompt: "")
     profiles = {
         "1": {"name": "Test antenna", "range": "test", "bands": [label]},
         "3": {"name": "Other antenna", "range": "test", "bands": []},
     }
     with (
-        patch.object(calibrate_thresholds, "Path", return_value=tmp_path),
-        patch.object(calibrate_thresholds, "SignalStore", return_value=store),
-        patch.object(calibrate_thresholds, "CALIBRATION_TARGETS", [target]),
-        patch.object(calibrate_thresholds, "ANTENNA_PROFILES", profiles),
+        patch.object(calibrate, "Path", return_value=tmp_path),
+        patch.object(calibrate, "SignalStore", return_value=store),
+        patch.object(calibrate, "CALIBRATION_TARGETS", [target]),
+        patch.object(calibrate, "ANTENNA_PROFILES", profiles),
         patch.object(
-            calibrate_thresholds, "_build_pluto_calibration_targets",
+            calibrate, "_build_pluto_calibration_targets",
             return_value=[target],
         ),
         patch.object(
-            calibrate_thresholds, "_prompt_recapture_fresh_bands",
+            calibrate, "_prompt_recapture_fresh_bands",
             return_value={label},
         ),
-        patch.object(calibrate_thresholds, "time"),
+        patch.object(calibrate, "time"),
         patch.object(
-            calibrate_thresholds,
+            calibrate,
             "capture_iq_pluto" if device == "pluto" else "capture_iq",
             side_effect=outcomes[outcome],
         ) as capture,
-        patch.object(calibrate_thresholds, "compute_psd", return_value={}),
+        patch.object(calibrate, "compute_psd", return_value={}),
         patch.object(
-            calibrate_thresholds, "fingerprint_spectrum", return_value={
+            calibrate, "fingerprint_spectrum", return_value={
                 "peak_power_db": -30.0, "snr_db": 12.0,
             },
         ),
-        patch.object(calibrate_thresholds, "SpectrumEmbedder") as embedder,
+        patch.object(calibrate, "SpectrumEmbedder") as embedder,
         patch.object(store, "add_batch", wraps=store.add_batch) as add_batch,
         patch.object(store, "add", wraps=store.add) as add,
         patch.object(
-            calibrate_thresholds, "_merge_stored_entries",
+            calibrate, "_merge_stored_entries",
             wraps=_merge_stored_entries,
         ) as merge,
         patch.object(
-            calibrate_thresholds, "_compute_pairwise_distances", return_value=[],
+            calibrate, "_compute_pairwise_distances", return_value=[],
         ),
-        patch.object(calibrate_thresholds, "_print_matrix"),
+        patch.object(calibrate, "_print_matrix"),
     ):
         embedder.return_value.embed.return_value = [0.8] * 7
         calls = MagicMock()
@@ -552,15 +551,21 @@ def test_band_replacement_requires_every_capture(
         calls.attach_mock(add_batch, "add_batch")
         if outcome == "interrupted":
             with pytest.raises(KeyboardInterrupt):
-                calibrate_thresholds.main()
+                calibrate.run(argparse.Namespace(
+                    wipe=False, device=device, verbose=False,
+                ))
             merge.assert_not_called()
         elif outcome != "success":
             with pytest.raises(SystemExit) as exc:
-                calibrate_thresholds.main()
+                calibrate.run(argparse.Namespace(
+                    wipe=False, device=device, verbose=False,
+                ))
             assert exc.value.code == 1
             merge.assert_not_called()
         else:
-            calibrate_thresholds.main()
+            calibrate.run(argparse.Namespace(
+                wipe=False, device=device, verbose=False,
+            ))
 
         add.assert_not_called()
         assert capture.call_count == (1 if outcome == "all_fail" else 2)
@@ -769,14 +774,14 @@ def test_missing_pair_in_store_logs_error_with_diagnostic_info(tmp_path, caplog)
     store.add({"id": "in_store", "embedding": a_vec,
                "metadata": {"label": "X", "device": "hackrf"}})
 
-    with caplog.at_level(logging.ERROR, logger="tools.calibrate_thresholds"):
+    with caplog.at_level(logging.ERROR, logger="tools.capture.calibrate"):
         pairs = _compute_pairwise_distances(entries, store)
 
     assert len(pairs) == 0  # pair dropped
     # Third-party loggers such as ChromaDB telemetry can emit unrelated errors.
     error_records = [
         r for r in caplog.records
-        if r.levelno == logging.ERROR and r.name == "tools.calibrate_thresholds"
+        if r.levelno == logging.ERROR and r.name == "tools.capture.calibrate"
     ]
     assert len(error_records) == 1
     msg = error_records[0].getMessage()
@@ -814,7 +819,7 @@ def test_find_misplaced_captures_prin_run() -> None:
     """Catch the misplaced LoRa window despite a usable p90 ladder."""
     entries, pairs = _prin_run()
     before = [dict(entry) for entry in entries], list(pairs)
-    assert calibrate_thresholds._find_misplaced_captures(entries, pairs) == [{
+    assert calibrate._find_misplaced_captures(entries, pairs) == [{
         "id": "ISM_LoRa_pluto_1", "label": "ISM_LoRa",
         "nearest_other_id": "ADS_B_pluto_0", "nearest_other_label": "ADS_B",
         "own_distance": 0.786, "other_distance": 0.013,
@@ -831,7 +836,7 @@ def test_find_misplaced_captures_noise_and_ties(other_distance: float) -> None:
         {"id": "n", "label": "noise_floor"},
     ]
     pairs = [("a1", "a2", 0.05), ("n", "a1", other_distance), ("a2", "n", 0.1)]
-    found = calibrate_thresholds._find_misplaced_captures(entries, pairs)
+    found = calibrate._find_misplaced_captures(entries, pairs)
     if other_distance < 0.05:
         assert found == [{
             "id": "a1", "label": "ADS_B", "nearest_other_id": "n",
@@ -849,7 +854,7 @@ def test_find_misplaced_captures_single_entry() -> None:
         {"id": "b", "label": "ISM_LoRa"},
         {"id": "c", "label": "ISM_LoRa"},
     ]
-    assert calibrate_thresholds._find_misplaced_captures(
+    assert calibrate._find_misplaced_captures(
         entries, [("a", "b", 0.01), ("a", "c", 0.02), ("b", "c", 0.001)]
     ) == []
 
@@ -861,16 +866,16 @@ def test_find_misplaced_captures_clean() -> None:
         (a, b, 0.001 if a.split("_pluto")[0] == b.split("_pluto")[0] else 0.2)
         for a, b, _ in pairs
     ]
-    assert calibrate_thresholds._find_misplaced_captures(entries, pairs) == []
+    assert calibrate._find_misplaced_captures(entries, pairs) == []
 
 
 @pytest.fixture
 def console_calibration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, MagicMock]:
-    """Prepare a full CLI run with both capture paths and storage stubbed.
+    """Prepare parsed calibration with capture and storage stubbed.
 
-    Capture paths, storage and log setup are stubbed, with an 80-column
+    Capture paths, storage and driver logging are stubbed, with an 80-column
     terminal. The store path is temporary; real reporting and derivation run.
     """
     targets = [
@@ -891,7 +896,7 @@ def console_calibration(
     embedder.embed.return_value = [0.1] * 7
     mocks = {
         "capture": MagicMock(return_value=np.ones(8, dtype=np.complex64)),
-        "matrix": MagicMock(wraps=calibrate_thresholds._print_matrix),
+        "matrix": MagicMock(wraps=calibrate._print_matrix),
         "distances": MagicMock(return_value=clean_pairs),
         "derive": MagicMock(wraps=derive_thresholds),
         "store": store,
@@ -901,45 +906,42 @@ def console_calibration(
         }),
     }
     monkeypatch.setattr(
-        calibrate_thresholds, "_quiet_soapy_info_logs", MagicMock()
+        calibrate, "_quiet_soapy_info_logs", MagicMock()
     )
     monkeypatch.setattr(
         _console.shutil, "get_terminal_size",
         lambda **_: os.terminal_size((80, 24)),
     )
     monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setattr(
-        "sys.argv", ["calibrate_thresholds.py", "--device", "pluto"]
-    )
     monkeypatch.setattr("builtins.input", mocks["input"])
     monkeypatch.setattr(
-        calibrate_thresholds, "Path", MagicMock(return_value=tmp_path)
+        calibrate, "Path", MagicMock(return_value=tmp_path)
     )
     monkeypatch.setattr(
-        calibrate_thresholds, "SignalStore", MagicMock(return_value=store)
+        calibrate, "SignalStore", MagicMock(return_value=store)
     )
     monkeypatch.setattr(
-        calibrate_thresholds, "SpectrumEmbedder", MagicMock(return_value=embedder)
+        calibrate, "SpectrumEmbedder", MagicMock(return_value=embedder)
     )
     monkeypatch.setattr(
-        calibrate_thresholds, "_build_pluto_calibration_targets",
+        calibrate, "_build_pluto_calibration_targets",
         MagicMock(return_value=targets),
     )
-    monkeypatch.setattr(calibrate_thresholds, "capture_iq", mocks["capture"])
-    monkeypatch.setattr(calibrate_thresholds, "capture_iq_pluto", mocks["capture"])
+    monkeypatch.setattr(calibrate, "capture_iq", mocks["capture"])
+    monkeypatch.setattr(calibrate, "capture_iq_pluto", mocks["capture"])
     monkeypatch.setattr(
-        calibrate_thresholds, "compute_psd", MagicMock(return_value={})
+        calibrate, "compute_psd", MagicMock(return_value={})
     )
     monkeypatch.setattr(
-        calibrate_thresholds, "fingerprint_spectrum", mocks["fingerprint"],
+        calibrate, "fingerprint_spectrum", mocks["fingerprint"],
     )
-    monkeypatch.setattr(calibrate_thresholds, "time", MagicMock())
-    monkeypatch.setattr(calibrate_thresholds, "_print_matrix", mocks["matrix"])
+    monkeypatch.setattr(calibrate, "time", MagicMock())
+    monkeypatch.setattr(calibrate, "_print_matrix", mocks["matrix"])
     monkeypatch.setattr(
-        calibrate_thresholds, "_compute_pairwise_distances", mocks["distances"]
+        calibrate, "_compute_pairwise_distances", mocks["distances"]
     )
     monkeypatch.setattr(
-        calibrate_thresholds, "derive_thresholds", mocks["derive"]
+        calibrate, "derive_thresholds", mocks["derive"]
     )
     return mocks
 
@@ -965,16 +967,13 @@ def fresh_console_calibration(
 @pytest.mark.parametrize("verbose", [False, True])
 def test_console_all_fresh_uses_stored_records(
     fresh_console_calibration: dict[str, MagicMock],
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str],
     verbose: bool,
 ) -> None:
     """Analyse fresh stored records after empty input without opening a device."""
-    monkeypatch.setattr("sys.argv", [
-        "calibrate_thresholds.py", "--device", "pluto",
-        *(["--verbose"] if verbose else []),
-    ])
-
-    assert calibrate_thresholds.main() is None
+    assert calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=verbose,
+    )) == 0
 
     output = capsys.readouterr().out
     assert "  Nothing to recapture · using the stored records" in output
@@ -1005,12 +1004,14 @@ def test_console_all_fresh_insufficient_entries(
     """Keep the existing analysis error when fresh records merge to fewer than two."""
     entries, _ = _prin_run()
     monkeypatch.setattr(
-        calibrate_thresholds, "_merge_stored_entries",
+        calibrate, "_merge_stored_entries",
         MagicMock(return_value=entries[:entry_count]),
     )
 
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device="pluto", verbose=False,
+        ))
 
     assert exc.value.code == 1
     output = capsys.readouterr().out
@@ -1022,13 +1023,13 @@ def test_console_all_fresh_insufficient_entries(
 
 @pytest.mark.parametrize("verbose", [False, True])
 def test_console_verbose_and_default(
-    console_calibration: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch,
+    console_calibration: dict[str, MagicMock],
     capsys: pytest.CaptureFixture[str], verbose: bool,
 ) -> None:
     """Indent piped capture statuses and gate diagnostics without ANSI escapes."""
-    argv = ["calibrate_thresholds.py", "--device", "pluto"]
-    monkeypatch.setattr("sys.argv", argv + (["--verbose"] if verbose else []))
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=verbose,
+    ))
     output = capsys.readouterr().out
     assert "\x1b" not in output
     assert "\r" not in output
@@ -1078,17 +1079,15 @@ def test_console_verbose_and_default(
 
 @pytest.mark.parametrize("verbose", [False, True])
 def test_console_misplaced_verdict(
-    console_calibration: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch,
+    console_calibration: dict[str, MagicMock],
     capsys: pytest.CaptureFixture[str], verbose: bool,
 ) -> None:
     """Warn against applying a usable ladder affected by misplaced captures."""
     _, pairs = _prin_run()
     console_calibration["distances"].return_value = pairs
-    monkeypatch.setattr("sys.argv", [
-        "calibrate_thresholds.py", "--device", "pluto",
-        *(["--verbose"] if verbose else []),
-    ])
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=verbose,
+    ))
     output = capsys.readouterr().out
     assert "\x1b" not in output
     assert "\r" not in output
@@ -1119,7 +1118,9 @@ def test_console_failed_thresholds(
         (a, b, 0.0001) for a, b, _ in pairs
     ]
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device="pluto", verbose=False,
+        ))
     assert exc.value.code == 1
     output = capsys.readouterr().out
     assert "✗ failed" in output
@@ -1142,13 +1143,15 @@ def test_console_singleton_and_noise_warning(
         {"id": "n", "label": "noise_floor"},
     ]
     monkeypatch.setattr(
-        calibrate_thresholds, "_merge_stored_entries",
+        calibrate, "_merge_stored_entries",
         MagicMock(return_value=entries),
     )
     console_calibration["distances"].return_value = [
         ("a1", "a2", 0.05), ("a1", "n", 0.01), ("a2", "n", 0.1),
     ]
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=False,
+    ))
     output = capsys.readouterr().out
     assert any(
         line[3:-3].split() == [
@@ -1162,7 +1165,7 @@ def test_console_singleton_and_noise_warning(
 
 def test_console_startup_summary(capsys: pytest.CaptureFixture[str]) -> None:
     """Show the Mimir header, aligned fresh/stale status and exclusion text."""
-    calibrate_thresholds._print_startup_summary({
+    calibrate._print_startup_summary({
         "ADS_B": (True, 0.5, "2026-11-25T12:00:00"),
         "ISM_LoRa": (False, 20.0, "2026-11-05T12:00:00"),
     }, "pluto")
@@ -1179,7 +1182,7 @@ def test_console_startup_summary(capsys: pytest.CaptureFixture[str]) -> None:
     assert "excluded unless recaptured" in body
     assert "\x1b" not in output
     assert "\r" not in output
-    calibrate_thresholds._print_startup_summary({}, "hackrf")
+    calibrate._print_startup_summary({}, "hackrf")
     assert "No prior calibration data, starting fresh" in capsys.readouterr().out
 
 
@@ -1195,7 +1198,7 @@ def test_console_recapture_prompt(
     )
     monkeypatch.setattr("builtins.input", response)
     targets = [t for t in CALIBRATION_TARGETS if t["label"] == "ADS_B"]
-    selected = calibrate_thresholds._prompt_recapture_fresh_bands(
+    selected = calibrate._prompt_recapture_fresh_bands(
         {"ADS_B"}, targets
     )
     assert selected == ({"ADS_B"} if answer else set())
@@ -1210,7 +1213,9 @@ def test_single_band_groups_have_one_prompt(
     console_calibration: dict[str, MagicMock], capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Align ADS-B length advice separately and omit it from the ISM card."""
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=False,
+    ))
     prompts = [call.args[0] for call in console_calibration["input"].call_args_list]
     assert prompts == ["  Enter to start · Ctrl+C to skip this band\n"] * 2
     output = capsys.readouterr().out
@@ -1237,15 +1242,17 @@ def test_band_prompt_interrupt_skips_capture(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Print an indented plain-text skip warning and preserve the skip log call."""
-    builder = calibrate_thresholds._build_pluto_calibration_targets
+    builder = calibrate._build_pluto_calibration_targets
     builder.return_value = [
         target for target in builder.return_value if target["label"] == "ADS_B"
     ]
     console_calibration["input"].side_effect = KeyboardInterrupt
-    info = MagicMock(wraps=calibrate_thresholds.logger.info)
-    monkeypatch.setattr(calibrate_thresholds.logger, "info", info)
+    info = MagicMock(wraps=calibrate.logger.info)
+    monkeypatch.setattr(calibrate.logger, "info", info)
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device="pluto", verbose=False,
+        ))
     # The skipped run still exits for insufficient entries.
     assert exc.value.code == 1
     console_calibration["capture"].assert_not_called()
@@ -1253,7 +1260,7 @@ def test_band_prompt_interrupt_skips_capture(
     console_calibration["input"].assert_called_once()
     info.assert_any_call("User skipped %s band at antenna length check", "ADS_B")
     output = capsys.readouterr().out
-    assert f"  {calibrate_thresholds.WARNING} ADS_B skipped" in output.splitlines()
+    assert f"  {calibrate.WARNING} ADS_B skipped" in output.splitlines()
     assert "Skipping" not in output
     assert "No new captures" not in output
     assert "\x1b" not in output
@@ -1265,7 +1272,7 @@ def test_multi_band_group_connection_prompt(
     skip_group: bool,
 ) -> None:
     """Keep one group connection prompt and allow Ctrl+C to skip every band."""
-    monkeypatch.setattr(calibrate_thresholds, "ANTENNA_PROFILES", {
+    monkeypatch.setattr(calibrate, "ANTENNA_PROFILES", {
         "1": {
             "name": "Test antenna", "range": "test",
             "bands": ["ADS_B", "ISM_LoRa"],
@@ -1275,11 +1282,15 @@ def test_multi_band_group_connection_prompt(
     if skip_group:
         console_calibration["input"].side_effect = KeyboardInterrupt
         with pytest.raises(SystemExit) as exc:
-            calibrate_thresholds.main()
+            calibrate.run(argparse.Namespace(
+                wipe=False, device="pluto", verbose=False,
+            ))
         assert exc.value.code == 1
         console_calibration["capture"].assert_not_called()
     else:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device="pluto", verbose=False,
+        ))
     prompts = [call.args[0] for call in console_calibration["input"].call_args_list]
     assert prompts[0].startswith("Connect Test antenna now.")
     assert len(prompts) == (1 if skip_group else 3)
@@ -1305,16 +1316,14 @@ def test_tty_capture_summary_and_verbose(
         """Run labelled progress on an isolated fake terminal."""
         return Spinner(label=label, total=total, stream=terminal)
 
-    monkeypatch.setattr(calibrate_thresholds, "Spinner", tty_spinner)
-    monkeypatch.setattr("sys.argv", [
-        "calibrate_thresholds.py", "--device", "pluto",
-        *(["--verbose"] if verbose else []),
-    ])
+    monkeypatch.setattr(calibrate, "Spinner", tty_spinner)
     console_calibration["fingerprint"].side_effect = [
         {"peak_power_db": -73.30, "snr_db": snr}
         for snr in [14.6, 18.1, 16.0, 17.0, 15.0, 12.0, 13.0]
     ]
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=verbose,
+    ))
     output = capsys.readouterr().out
     assert "  ✓ 5/5 captured · SNR 14.6 to 18.1 dB" in output.splitlines()
     assert "  ✓ 2/2 captured · SNR 12.0 to 13.0 dB" in output.splitlines()
@@ -1334,7 +1343,7 @@ def test_tty_failed_capture_is_reported(
         """Isolate labelled progress and explicit messages on a fake terminal."""
         return Spinner(label=label, total=total, stream=terminal)
 
-    monkeypatch.setattr(calibrate_thresholds, "Spinner", tty_spinner)
+    monkeypatch.setattr(calibrate, "Spinner", tty_spinner)
     samples = console_calibration["capture"].return_value
     console_calibration["capture"].side_effect = [
         RuntimeError("capture unavailable"), samples, samples,
@@ -1342,7 +1351,9 @@ def test_tty_failed_capture_is_reported(
     console_calibration["distances"].return_value = [
         ("ISM_LoRa_pluto_0", "ISM_LoRa_pluto_1", 0.001),
     ]
-    calibrate_thresholds.main()
+    calibrate.run(argparse.Namespace(
+        wipe=False, device="pluto", verbose=False,
+    ))
     assert "  ✗ capture 1/5 failed" in terminal.getvalue()
     assert "    capture unavailable" in terminal.getvalue()
     assert console_calibration["capture"].call_count == 3
@@ -1351,7 +1362,7 @@ def test_tty_failed_capture_is_reported(
     assert "Results" in output
     assert "No new captures" not in output
     assert any(
-        line.startswith(f"  {calibrate_thresholds.WARNING} Kept 0 prior")
+        line.startswith(f"  {calibrate.WARNING} Kept 0 prior")
         for line in output.splitlines()
     )
     assert "no new records stored" in output
@@ -1369,7 +1380,7 @@ def test_quiet_soapy_info_logs(
     setattr(module, setter_name, setter)
     module.SOAPY_SDR_WARNING = level
     monkeypatch.setitem(sys.modules, "SoapySDR", module)
-    calibrate_thresholds._quiet_soapy_info_logs()
+    calibrate._quiet_soapy_info_logs()
     setter.assert_called_once_with(level)
 
 
@@ -1388,8 +1399,8 @@ def test_quiet_soapy_missing_controls(
     monkeypatch.setitem(
         sys.modules, "SoapySDR", None if missing == "module" else module
     )
-    with caplog.at_level(logging.DEBUG, logger="tools.calibrate_thresholds"):
-        calibrate_thresholds._quiet_soapy_info_logs()
+    with caplog.at_level(logging.DEBUG, logger="tools.capture._common"):
+        calibrate._quiet_soapy_info_logs()
     setter.assert_not_called()
     assert "leaving" in caplog.text
 
@@ -1402,15 +1413,12 @@ def test_capture_failure_exits_before_stored_analysis(
     capsys: pytest.CaptureFixture[str], device: str, band_count: int,
 ) -> None:
     """Attempt bands once, retain priors and keep error lines within 80 columns."""
-    targets = calibrate_thresholds._build_pluto_calibration_targets.return_value
+    targets = calibrate._build_pluto_calibration_targets.return_value
     selected = sorted(targets, key=lambda target: target["label"])[:band_count]
-    monkeypatch.setattr(calibrate_thresholds, "CALIBRATION_TARGETS", selected)
-    calibrate_thresholds._build_pluto_calibration_targets.return_value = selected
+    monkeypatch.setattr(calibrate, "CALIBRATION_TARGETS", selected)
+    calibrate._build_pluto_calibration_targets.return_value = selected
     monkeypatch.setattr(
-        "sys.argv", ["calibrate_thresholds.py", "--device", device]
-    )
-    monkeypatch.setattr(
-        calibrate_thresholds, "_prompt_recapture_fresh_bands",
+        calibrate, "_prompt_recapture_fresh_bands",
         MagicMock(return_value={"ADS_B"}),
     )
     timestamp = datetime.now().isoformat()
@@ -1437,9 +1445,11 @@ def test_capture_failure_exits_before_stored_analysis(
 
     console_calibration["capture"].side_effect = fail_capture
     merge = MagicMock()
-    monkeypatch.setattr(calibrate_thresholds, "_merge_stored_entries", merge)
+    monkeypatch.setattr(calibrate, "_merge_stored_entries", merge)
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device=device, verbose=False,
+        ))
     assert exc.value.code == 1
     assert console_calibration["capture"].call_count == band_count
     captured = capsys.readouterr()
@@ -1470,20 +1480,19 @@ def test_capture_failure_exits_before_stored_analysis(
     merge.assert_not_called()
     store.add_batch.assert_not_called()
     store._collection.delete.assert_not_called()
-    calibrate_thresholds.time.sleep.assert_not_called()
+    calibrate.time.sleep.assert_not_called()
 
 
 def test_wiped_capture_failure_reports_prior_records_gone(
-    console_calibration: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch,
+    console_calibration: dict[str, MagicMock],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Report wiped prior calibration accurately when every capture fails."""
-    monkeypatch.setattr("sys.argv", [
-        "calibrate_thresholds.py", "--device", "pluto", "--wipe",
-    ])
     console_calibration["capture"].side_effect = RuntimeError("device missing")
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=True, device="pluto", verbose=False,
+        ))
     assert exc.value.code == 1
     output = capsys.readouterr().out
     assert "No new captures" in output
@@ -1500,17 +1509,14 @@ def test_wiped_capture_failure_reports_prior_records_gone(
 
 
 def test_verbose_failure_logs_without_third_party_info(
-    console_calibration: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch,
+    console_calibration: dict[str, MagicMock],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Show Mimir INFO and capture errors while filtering third-party INFO."""
-    targets = calibrate_thresholds._build_pluto_calibration_targets.return_value
-    calibrate_thresholds._build_pluto_calibration_targets.return_value = [
+    targets = calibrate._build_pluto_calibration_targets.return_value
+    calibrate._build_pluto_calibration_targets.return_value = [
         target for target in targets if target["label"] == "ADS_B"
     ]
-    monkeypatch.setattr("sys.argv", [
-        "calibrate_thresholds.py", "--device", "pluto", "--verbose",
-    ])
     third_party = logging.getLogger("chromadb")
     third_party.setLevel(logging.INFO)
 
@@ -1525,7 +1531,9 @@ def test_verbose_failure_logs_without_third_party_info(
 
     console_calibration["capture"].side_effect = fail_capture
     with pytest.raises(SystemExit) as exc:
-        calibrate_thresholds.main()
+        calibrate.run(argparse.Namespace(
+            wipe=False, device="pluto", verbose=True,
+        ))
     assert exc.value.code == 1
     captured = capsys.readouterr()
     assert "INFO core.pipeline.capture: Mimir capture attempt" in captured.err
@@ -1542,7 +1550,7 @@ def test_verbose_failure_logs_without_third_party_info(
     console_calibration["derive"].assert_not_called()
     assert logging.getLogger().level == logging.WARNING
     for name in (
-        calibrate_thresholds.__name__, "core", "embeddings", "llm", "tools",
+        calibrate.__name__, "core", "embeddings", "llm", "tools",
     ):
         assert logging.getLogger(name).level == logging.INFO
 
@@ -1553,7 +1561,9 @@ def test_default_logging_has_no_console_handler(
     """Replace console handlers and silence core/library warnings/errors."""
     root = logging.getLogger()
     root.addHandler(logging.StreamHandler(sys.stderr))
-    calibrate_thresholds._configure_console_logging(verbose=False)
+    calibrate._configure_console_logging(
+        verbose=False, logger_name=calibrate.__name__,
+    )
     logging.getLogger("core.pipeline.capture").error("hidden capture error")
     logging.getLogger("core").warning("hidden core warning")
     logging.getLogger("chromadb").warning("hidden library warning")

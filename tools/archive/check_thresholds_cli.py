@@ -31,7 +31,7 @@ import sys
 # Import the REAL logic under test, not a copy. If this import fails, it is
 # almost always because PYTHONPATH is not the repo root — say so plainly.
 try:
-    from tools.calibrate_thresholds import (
+    from tools.capture.calibrate import (
         CROSS_TYPE_MIN_FLOOR,
         SEPARABILITY_FACTOR,
         STRONG_MATCH_FLOOR,
@@ -39,7 +39,7 @@ try:
     )
 except ImportError as exc:  # pragma: no cover - environment guard
     print(
-        "ERROR: could not import tools.calibrate_thresholds.\n"
+        "ERROR: could not import tools.capture.calibrate.\n"
         "Run from the repo root with:  PYTHONPATH=. python "
         "tools/archive/check_thresholds_cli.py\n"
         f"Underlying import error: {exc}",
