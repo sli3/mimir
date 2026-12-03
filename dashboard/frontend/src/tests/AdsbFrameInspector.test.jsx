@@ -4,7 +4,7 @@ import RawDecodePanel from '../components/RawDecodePanel.jsx'
 import FrameInspectorPanel from '../components/FrameInspectorPanel.jsx'
 import useFrameInspector from '../hooks/useFrameInspector.js'
 
-// UI-OVERHAUL (Change 6): the FRAME INSPECTOR block was extracted from
+// UI-OVERHAUL (Change 6): the Frame inspector block was extracted from
 // AdsbAircraftPanel into FrameInspectorPanel, and the pinnedFrame /
 // frameData state plus the /api/adsb/parse effect live in
 // hooks/useFrameInspector.js, used by pages/DashboardPage.jsx.
@@ -34,7 +34,7 @@ function Harness({ adsbRawLog }) {
 }
 
 describe('AdsbFrameInspector', () => {
-  describe('FRAME INSPECTOR header', () => {
+  describe('Frame inspector header', () => {
     it('test_frame_inspector_header_always_rendered_when_tuned', () => {
       render(
         <FrameInspectorPanel
@@ -43,7 +43,9 @@ describe('AdsbFrameInspector', () => {
           adsbRawLog={[]}
         />
       )
-      expect(screen.getByText('FRAME INSPECTOR')).toBeInTheDocument()
+      const title = screen.getByText('Frame inspector')
+      expect(title).toBeInTheDocument()
+      expect(title.closest('.gc-card-header')).toBeInTheDocument()
     })
 
     it('does not call fetch when adsbRawLog is empty', () => {
@@ -186,13 +188,13 @@ describe('AdsbFrameInspector', () => {
       fireEvent.click(entry2Target)
 
       await waitFor(() => {
-        expect(screen.getByText('(PINNED)')).toBeInTheDocument()
+        expect(screen.getByText('Pinned')).toHaveClass('gc-badge', 'gc-badge-accent')
       })
 
       fireEvent.click(entry2Target)
 
       await waitFor(() => {
-        expect(screen.queryByText('(PINNED)')).toBeNull()
+        expect(screen.queryByText('Pinned')).toBeNull()
       })
 
       vi.unstubAllGlobals()

@@ -1,11 +1,12 @@
+import PanelHeader from './PanelHeader.jsx'
 
 /**
- * FRAME INSPECTOR column panel (UI-OVERHAUL Change 6b).
+ * Frame inspector column panel with a shared card header and pinned badge.
  *
  * Extracted from AdsbAircraftPanel so the parsed Mode S frame view lives in
- * its own independently scrolling dashboard column. Rendering logic is
- * preserved verbatim from the original AdsbAircraftPanel FRAME INSPECTOR
- * block; the pinnedFrame / frameData state lives in hooks/useFrameInspector.js,
+ * its own independently scrolling dashboard column. Decoded fields and
+ * placeholder states retain their original rendering; the pinnedFrame /
+ * frameData state lives in hooks/useFrameInspector.js,
  * used by pages/DashboardPage.jsx and passed as props through DecodedSignalsRow
  * so RawDecodePanel can share the frame-inspector state.
  *
@@ -26,36 +27,14 @@ export default function FrameInspectorPanel({
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Header bar — FRAME INSPECTOR label + PINNED badge */}
-      <div style={{
-        height: '28px',
-        flexShrink: 0,
-        background: 'var(--bg-header)',
-        borderBottom: '1px solid var(--border)',
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: '0 10px',
-        gap: '8px',
-      }}>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 12,
-                      color: 'var(--neon-cyan)', letterSpacing: '1px' }}>
-          FRAME INSPECTOR
-        </div>
+      {/* Shared card header with the current pin status. */}
+      <PanelHeader title="Frame inspector" colour="var(--neon-cyan)">
         {pinnedFrame && (
-          <div style={{
-            fontFamily: 'var(--font-data)',
-            fontSize: 10,
-            color: 'var(--neon-amber)',
-            border: '1px solid var(--neon-amber)',
-            padding: '1px 5px',
-          }}>
-            (PINNED)
-          </div>
+          <span className="gc-badge gc-badge-accent">Pinned</span>
         )}
-      </div>
-      {/* Scrollable decoded field list */}
-      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: '8px' }}>
+      </PanelHeader>
+      {/* Allow the decoded field list to shrink and scroll within the card. */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: '8px' }}>
         {adsbRawLog.length === 0 ? (
           <div style={{ fontFamily: 'var(--font-data)', fontSize: 12,
                         color: 'var(--text-dim)' }}>

@@ -583,6 +583,22 @@ body {
   background: color-mix(in srgb, var(--accent) 85%, var(--text));
 }
 
+.gc-toggle {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.gc-button-compact {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-label);
+}
+
+.gc-button-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 .gc-input {
   width: 128px;
   padding: var(--space-2);

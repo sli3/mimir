@@ -3,14 +3,14 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { useState } from 'react'
 import RawDecodePanel from '../components/RawDecodePanel.jsx'
 
-// UI-OVERHAUL (Change 6): the RAW DECODE block was extracted from
+// UI-OVERHAUL (Change 6): the Raw decode block was extracted from
 // AdsbAircraftPanel into RawDecodePanel. The rawView / pinnedFrame state
 // lives in hooks/useFrameInspector.js, used by pages/DashboardPage.jsx,
 // so these tests drive the panel through a small stateful harness that
 // mirrors the dashboard-level wiring. The panel itself performs no fetch.
 // The /api/adsb/parse effect lives in the same hook as the state, so the
 // old fetch stub and "Decoding..." waitFor
-// synchronisation points are gone (they belonged to the FRAME INSPECTOR
+// synchronisation points are gone (they belonged to the Frame inspector
 // side of the old combined component).
 
 function Harness({ adsbRawLog }) {
@@ -58,19 +58,21 @@ describe('AdsbRawDecode', () => {
     })
   })
 
-  describe('RAW DECODE section rendering', () => {
+  describe('Raw decode section rendering', () => {
     it('shows "Awaiting frames..." when adsbRawLog is empty', () => {
       render(<Harness adsbRawLog={[]} />)
       const awaitingElements = screen.getAllByText('Awaiting frames...')
       expect(awaitingElements.length).toBeGreaterThanOrEqual(1)
     })
 
-    it('renders RAW DECODE section when adsbRawLog has entries', () => {
+    it('renders the Raw decode card header when adsbRawLog has entries', () => {
       const mockRawLog = [
         { icao: 'ABC123', raw_hex: '8D406B902015A678D4D220AA4BDA', timestamp: '2026-06-25T12:00:00Z' },
       ]
       render(<Harness adsbRawLog={mockRawLog} />)
-      expect(screen.getByText('RAW DECODE')).toBeInTheDocument()
+      const title = screen.getByText('Raw decode')
+      expect(title).toBeInTheDocument()
+      expect(title.closest('.gc-card-header')).toBeInTheDocument()
       expect(screen.getByText('ABC123')).toBeInTheDocument()
     })
 
@@ -103,12 +105,18 @@ describe('AdsbRawDecode', () => {
 
       expect(screen.getByText('8D 7C 45 16')).toBeInTheDocument()
 
+      const hexButton = screen.getByRole('button', { name: 'HEX' })
       const binButton = screen.getByRole('button', { name: /bin/i })
+      expect(hexButton).toHaveAttribute('aria-pressed', 'true')
+      expect(binButton).toHaveAttribute('aria-pressed', 'false')
       fireEvent.click(binButton)
+      expect(hexButton).toHaveAttribute('aria-pressed', 'false')
+      expect(binButton).toHaveAttribute('aria-pressed', 'true')
       expect(screen.getByText('10001101 01111100 01000101 00010110')).toBeInTheDocument()
 
-      const hexButton = screen.getByRole('button', { name: /hex/i })
       fireEvent.click(hexButton)
+      expect(hexButton).toHaveAttribute('aria-pressed', 'true')
+      expect(binButton).toHaveAttribute('aria-pressed', 'false')
       expect(screen.getByText('8D 7C 45 16')).toBeInTheDocument()
     })
 
@@ -131,7 +139,7 @@ describe('AdsbRawDecode', () => {
         timestamp: '2026-06-25T12:00:00Z',
       }))
       render(<Harness adsbRawLog={largeLog} />)
-      expect(screen.getByText('RAW DECODE')).toBeInTheDocument()
+      expect(screen.getByText('Raw decode')).toBeInTheDocument()
     })
   })
 })

@@ -1,8 +1,9 @@
+import PanelHeader from './PanelHeader.jsx'
 
 /**
  * Convert a hex string to space-separated 8-bit binary groups.
  * Example: "A3D4" -> "10100011 11010100"
- * Used in the RAW DECODE view's binary mode to show the Mode S
+ * Used in the Raw decode view's binary mode to show the Mode S
  * frame bits at a glance.
  * @param {string} hex - Hex string (e.g. "A3D4F0")
  * @returns {string} Space-separated 8-bit binary groups
@@ -16,7 +17,7 @@ function hexToBin(hex) {
 /**
  * Format a hex string as uppercase space-separated byte pairs.
  * Example: "a3d4" -> "A3 D4"
- * Used in the RAW DECODE view's hex mode to make the Mode S frame
+ * Used in the Raw decode view's hex mode to make the Mode S frame
  * readable at a glance.
  * @param {string} hex - Hex string (e.g. "A3D4F0")
  * @returns {string} Uppercase space-separated byte pairs
@@ -26,12 +27,12 @@ function hexToSpaced(hex) {
 }
 
 /**
- * RAW DECODE column panel (UI-OVERHAUL Change 6a).
+ * Raw decode column panel with a shared card header and HEX/BIN toggle.
  *
  * Extracted from AdsbAircraftPanel so the raw Mode S frame list lives in
- * its own independently scrolling dashboard column. Rendering logic is
- * preserved verbatim from the original AdsbAircraftPanel RAW DECODE block;
- * the rawView / pinnedFrame state lives in hooks/useFrameInspector.js, used by
+ * its own independently scrolling dashboard column. Frame rows retain the
+ * original rendering and pinning behaviour; the rawView / pinnedFrame state
+ * lives in hooks/useFrameInspector.js, used by
  * pages/DashboardPage.jsx and passed as props through DecodedSignalsRow
  * so FrameInspectorPanel can share it.
  *
@@ -52,47 +53,23 @@ export default function RawDecodePanel({
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Header bar — RAW DECODE label + HEX/BIN toggle */}
-      <div style={{
-        height: '28px',
-        flexShrink: 0,
-        background: 'var(--bg-header)',
-        borderBottom: '1px solid var(--border)',
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: '0 10px',
-        justifyContent: 'space-between',
-      }}>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 12,
-                      color: 'var(--neon-cyan)', letterSpacing: '1px' }}>
-          RAW DECODE
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'row', gap: '0px' }}>
+      {/* Shared card header with accessible HEX/BIN selection. */}
+      <PanelHeader title="Raw decode" colour="var(--neon-cyan)">
+        <span className="gc-toggle">
           {['hex', 'bin'].map((mode) => (
             <button
               key={mode}
               onClick={() => setRawView(mode)}
-              style={{
-                fontFamily: 'var(--font-data)',
-                fontSize: 12,
-                padding: '1px 6px',
-                background: rawView === mode ? 'rgba(0,255,255,0.1)' : 'transparent',
-                border: '1px solid var(--border)',
-                borderColor: rawView === mode ? 'var(--neon-cyan)' : 'var(--border)',
-                color: rawView === mode ? 'var(--neon-cyan)' : 'var(--text-dim)',
-                cursor: 'pointer',
-                letterSpacing: '1px',
-                textTransform: 'uppercase',
-              }}
+              className={`gc-button gc-button-compact${rawView === mode ? ' gc-button-active' : ''}`}
+              aria-pressed={rawView === mode}
             >
-              {mode}
+              {mode === 'hex' ? 'HEX' : 'BIN'}
             </button>
           ))}
-        </div>
-      </div>
-      {/* Scrollable frame list */}
-      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: '8px' }}>
+        </span>
+      </PanelHeader>
+      {/* Allow the frame list to shrink and scroll within the card. */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: '8px' }}>
         {adsbRawLog.length === 0 ? (
           <div style={{ fontFamily: 'var(--font-data)', fontSize: 12,
                         color: 'var(--text-dim)' }}>
