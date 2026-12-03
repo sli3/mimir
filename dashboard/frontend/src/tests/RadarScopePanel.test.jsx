@@ -1171,6 +1171,81 @@ describe('RadarScopePanel', () => {
       expect(line).toHaveAttribute('y2', String(r2(end.y)))
     })
 
+    it.each([['high', 'var(--ok)'], ['medium', 'var(--warn)']])('extends a short %s path with a fainter heading ray', (confidence, colour) => {
+      // At 181 kt, 30 seconds adds about 1.51 NM: only 5.66 scope pixels.
+      const shortPrediction = { ...prediction, confidence,
+        origin: { bearing_deg: 45, range_nm: 1.5 },
+        projected: { bearing_deg: 45, range_nm: 1.5 + 181 * 30 / 3600 },
+      }
+      render(<RadarScopePanel {...pathProps(shortPrediction)} />)
+      const line = screen.getByTestId('radar-llm-prediction-line')
+      const dot = screen.getByTestId('radar-llm-prediction-end')
+      const ray = screen.getByTestId('radar-llm-prediction-ray')
+      expect(ray).toHaveAttribute('x1', dot.getAttribute('cx'))
+      expect(ray).toHaveAttribute('y1', dot.getAttribute('cy'))
+      expect(ray).toHaveAttribute('stroke', colour)
+      expect(ray).toHaveAttribute('stroke-dasharray', '10 4 1 4')
+      expect(ray).toHaveAttribute('stroke-linecap', 'round')
+      expect(ray).toHaveAttribute('stroke-width', '1')
+      expect(ray).toHaveAttribute('opacity', '0.45')
+      const dx = Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))
+      const dy = Number(line.getAttribute('y2')) - Number(line.getAttribute('y1'))
+      const rx = Number(ray.getAttribute('x2')) - Number(ray.getAttribute('x1'))
+      const ry = Number(ray.getAttribute('y2')) - Number(ray.getAttribute('y1'))
+      expect(dx * rx + dy * ry).toBeGreaterThan(0)
+      expect(Math.abs(dx * ry - dy * rx)).toBeLessThan(0.1)
+      const totalLength = Math.hypot(
+        Number(ray.getAttribute('x2')) - Number(line.getAttribute('x1')),
+        Number(ray.getAttribute('y2')) - Number(line.getAttribute('y1')),
+      )
+      expect(Math.abs(totalLength - 33)).toBeLessThan(0.1)
+      expect(ray.parentElement).toBe(screen.getByTestId('radar-llm-prediction'))
+      expect(ray.nextElementSibling).toBe(dot)
+    })
+
+    it('leaves paths longer than 33 pixels without a heading ray', () => {
+      render(<RadarScopePanel {...pathProps({ ...prediction,
+        origin: { bearing_deg: 90, range_nm: 10 },
+        projected: { bearing_deg: 90, range_nm: 20 },
+      })} />)
+      const line = screen.getByTestId('radar-llm-prediction-line')
+      expect(Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))).toBeGreaterThan(33)
+      expect(screen.queryByTestId('radar-llm-prediction-ray')).toBeNull()
+    })
+
+    it.each([1.5, 1.6])('omits a direction ray for zero or sub-pixel displacement ending at %s NM', (rangeNm) => {
+      const { container } = render(<RadarScopePanel {...pathProps({ ...prediction,
+        origin: { bearing_deg: 45, range_nm: 1.5 },
+        projected: { bearing_deg: 45, range_nm: rangeNm },
+      })} />)
+      expect(screen.getByTestId('radar-llm-prediction-line')).toBeInTheDocument()
+      expect(screen.getByTestId('radar-llm-prediction-end')).toBeInTheDocument()
+      expect(screen.queryByTestId('radar-llm-prediction-ray')).toBeNull()
+      expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
+    })
+
+    it.each([39, 39.9, 40])('clips or omits a short heading ray ending near the ring at %s NM', (rangeNm) => {
+      // An oblique outward heading exercises clipping, rather than the
+      // minimum-length extension used near the receiver.
+      const { container } = render(<RadarScopePanel {...pathProps({ ...prediction,
+        origin: { bearing_deg: 45, range_nm: rangeNm - 1 },
+        projected: { bearing_deg: 45, range_nm: rangeNm },
+      })} />)
+      const ray = screen.queryByTestId('radar-llm-prediction-ray')
+      if (rangeNm === 39) {
+        expect(ray).toBeInTheDocument()
+        const radius = Math.hypot(
+          Number(ray.getAttribute('x2')) - SCOPE_CX,
+          Number(ray.getAttribute('y2')) - SCOPE_CY,
+        )
+        expect(radius).toBeLessThanOrEqual(SCOPE_MAX_R + 0.5)
+        expect(radius).toBeGreaterThan(SCOPE_MAX_R - 0.1)
+      } else {
+        expect(ray).toBeNull()
+      }
+      expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
+    })
+
     it.each(['low', 'absolute', '', null, undefined])('rejects confidence %s', (confidence) => {
       render(<RadarScopePanel {...pathProps({ ...prediction, confidence })} />)
       expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()

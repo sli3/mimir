@@ -14,6 +14,8 @@ import { parseFrameTs } from '../utils/parseFrameTs.js'
 const SCOPE_CX = 190
 const SCOPE_CY = 162.5
 const SCOPE_MAX_R = 150
+// Keep short analysed headings visible at the old indicator's fixed length.
+const HEADING_RAY_MIN_PX = SCOPE_MAX_R * 0.22
 
 // The trail cap also supplies RadarPage's metadata.
 // TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft cutoff (useSocket.js:193) and the backend's AIRCRAFT_EXPIRY_SEC — both
@@ -77,7 +79,8 @@ function formatContactAltitude(altitudeFt) {
  * so only contact markers and plain labels activate pointer selection.
  * Box placement uses aircraft track/groundspeed with polar trail rates as
  * fallback. The θ/Δr readouts always use trail rates. Only medium/high LLM
- * analysis draws a path, anchored to its click-time origin and projection.
+ * analysis draws a true-scale path and end dot at its click-time endpoints,
+ * with an optional fainter heading ray for short paths, clipped to the ring.
  *
  * @param {Object} adsbAircraft - Map of ICAO address -> aircraft state
  * @param {number|null} focusedFreq - Currently tuned frequency in Hz
@@ -519,15 +522,35 @@ export default function RadarScopePanel({
                         prediction.projected?.bearing_deg, prediction.projected?.range_nm]
                         .every(Number.isFinite)) return box
 
-                    // Anchor both endpoints at click time so the moving aircraft
-                    // can fly along or away from the analysed path. Clamp both
-                    // ranges to the scope ring, independently of live box placement.
+                    // Keep the true-scale path and end dot at click-time endpoints.
+                    // Clamp both ranges to the ring; a fainter heading ray may
+                    // extend a short path without moving its projected end dot.
                     const start = projectToScope(prediction.origin.bearing_deg,
                       Math.min(prediction.origin.range_nm, maxRangeNm),
                       maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
                     const end = projectToScope(prediction.projected.bearing_deg,
                       Math.min(prediction.projected.range_nm, maxRangeNm),
                       maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+                    const pathDx = end.x - start.x
+                    const pathDy = end.y - start.y
+                    const segLen = Math.hypot(pathDx, pathDy)
+                    let rayEnd = null
+                    // Sub-pixel paths have no reliable direction. Extend other
+                    // short paths only as far as the positive ring intersection.
+                    if (segLen >= 0.5 && segLen < HEADING_RAY_MIN_PX
+                      && Math.hypot(end.x - SCOPE_CX, end.y - SCOPE_CY) < SCOPE_MAX_R - 0.5) {
+                      const ux = pathDx / segLen
+                      const uy = pathDy / segLen
+                      const ex = end.x - SCOPE_CX
+                      const ey = end.y - SCOPE_CY
+                      const along = ex * ux + ey * uy
+                      const tRing = -along + Math.sqrt(along * along
+                        + SCOPE_MAX_R * SCOPE_MAX_R - ex * ex - ey * ey)
+                      const rayLen = Math.max(0, Math.min(HEADING_RAY_MIN_PX - segLen, tRing))
+                      if (Number.isFinite(rayLen) && rayLen >= 0.5) {
+                        rayEnd = { x: end.x + ux * rayLen, y: end.y + uy * rayLen }
+                      }
+                    }
                     const colour = prediction.confidence === 'high' ? 'var(--ok)' : 'var(--warn)'
                     return (
                       <>
@@ -550,6 +573,22 @@ export default function RadarScopePanel({
                             strokeDasharray="10 4 1 4"
                             strokeLinecap="round"
                           />
+                          {/* Own opacity 0.45 renders at about 0.38 within the
+                              0.85 group; the true-scale end dot stays on top. */}
+                          {rayEnd && (
+                            <line
+                              data-testid="radar-llm-prediction-ray"
+                              x1={r2(end.x)}
+                              y1={r2(end.y)}
+                              x2={r2(rayEnd.x)}
+                              y2={r2(rayEnd.y)}
+                              stroke={colour}
+                              strokeWidth={1}
+                              strokeDasharray="10 4 1 4"
+                              strokeLinecap="round"
+                              opacity={0.45}
+                            />
+                          )}
                           <circle
                             data-testid="radar-llm-prediction-end"
                             cx={r2(end.x)}
