@@ -20,7 +20,13 @@
  *   stored value.
  * - A field null or undefined in the incoming frame preserves the stored
  *   value (the frame simply did not carry that field).
- * - A brand-new ICAO (no previous record) stores the incoming frame as-is.
+ * - A brand-new ICAO (no previous record) stores the incoming frame plus
+ *   the derived fields below.
+ * - `positionTimestamp` records the raw incoming timestamp only when both
+ *   bearing_deg and range_nm are finite numbers. Otherwise it keeps the
+ *   previous position timestamp, even if the payload explicitly supplies
+ *   null/undefined. This prevents position-less frames extending trails
+ *   or restarting pings for a retained position.
  * - `receivedAt` ALWAYS updates to `now` on every frame, regardless of
  *   which fields were carried. This keeps the 90-second staleness cutoff
  *   in useSocket.js working: an aircraft that is still transmitting must
@@ -42,12 +48,15 @@
  *   carried by this frame are null or absent.
  * @param {number} now - the current timestamp in milliseconds (e.g.
  *   Date.now()), used for the receivedAt field.
- * @returns {object} a new merged aircraft record with receivedAt = now.
+ * @returns {object} a new merged aircraft record with receivedAt = now
+ *   and positionTimestamp tracking the latest finite bearing/range fix.
  */
 export function mergeAircraftRecord(prev, data, now) {
   const merged = {}
   const keys = new Set([...Object.keys(prev || {}), ...Object.keys(data)])
   for (const key of keys) {
+    // Position time is derived from this frame's bearing/range below.
+    if (key === 'positionTimestamp') continue
     if (key === 'receivedAt') {
       merged[key] = now
       continue
@@ -62,6 +71,11 @@ export function mergeAircraftRecord(prev, data, now) {
       // brand-new ICAO stores the frame as-is (same shape as { ...data }).
       merged[key] = incoming
     }
+  }
+  if (Number.isFinite(data.bearing_deg) && Number.isFinite(data.range_nm)) {
+    merged.positionTimestamp = data.timestamp
+  } else if (prev && Object.hasOwn(prev, 'positionTimestamp')) {
+    merged.positionTimestamp = prev.positionTimestamp
   }
   // receivedAt is always set, even if neither side carried the key.
   merged.receivedAt = now

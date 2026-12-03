@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { Fragment, useMemo, useRef } from 'react'
 import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency } from './radar/projection.js'
 import { PREDICTION_HORIZON_SEC, derivePredictionVector, projectPosition } from '../utils/pathPrediction.js'
 import { formatDeltaR } from '../utils/aircraftFormat.js'
@@ -57,10 +57,12 @@ function formatContactAltitude(altitudeFt) {
  * see TD-49-6 / Phase 50 header-dedup fix.
  *
  * Trail and passthrough: Each aircraft maintains a breadcrumb trail of
- * up to 8 historical positions (TRAIL_MAX_POINTS). When a frame lacks
- * position data (e.g. callsign/altitude/velocity-only ADS-B messages),
- * the passthrough branch re-renders the aircraft from its last known
- * position, preventing flicker while keeping the stored trail untouched.
+ * up to 8 historical positions (TRAIL_MAX_POINTS). Merged records retain
+ * positionTimestamp across position-less frames, so only fresh positions
+ * extend the trail and restart the ping ring. Positions older than 90 seconds
+ * relative to the latest frame are hidden without clearing history. Raw
+ * records with invalid positions can pass through from recent stored history
+ * without extending the trail or drawing a ping.
  * The deliberate shared trail Map is updated in the contacts memo and read
  * when rendering predictions, with local react-hooks/refs exemptions.
  * The memo also depends on the stable shared or local trail ref.
@@ -87,7 +89,8 @@ export default function RadarScopePanel({
   const isAdsbFreq = isAdsbFrequency(focusedFreq)
 
   // Per-ICAO trail history: icao -> [{ bearing_deg, range_nm, ts }, ...],
-  // oldest first, capped at TRAIL_MAX_POINTS. A ref, not state, because
+  // oldest first, capped at TRAIL_MAX_POINTS; ts is the position timestamp,
+  // not the latest position-less frame's timestamp. A ref, not state, because
   // trail mutation is a side effect of processing adsbAircraft and must
   // not itself trigger an extra re-render.
   // Phase 52: trailsRef is normally owned by RadarPage so the new
@@ -198,13 +201,10 @@ export default function RadarScopePanel({
     const result = []
     for (const ac of Object.values(adsbAircraft)) {
       if (!isValidContact(ac, maxRangeNm)) {
-        // Bad frame (e.g. a callsign/altitude/velocity-only ADS-B
-        // message carries no position): do NOT drop the aircraft for
-        // this frame if we have a recent last-known position. ADS-B
-        // messages are irregular, so one position-less frame does not
-        // mean the aircraft's position became unknown. Passthrough of
-        // last-known state only: no push, no evict, no staleness-clear
-        // — the stored trail is left byte-for-byte untouched.
+        // Raw or invalid-position records can reuse recent trail history.
+        // Normal merged position-less frames retain valid bearing/range and
+        // use the positionTimestamp guard below instead. Passthrough leaves
+        // history untouched and supplies no ping timestamp.
         const history = trails.get(ac.icao)
         if (!history || history.length === 0) continue
         const last = history[history.length - 1]
@@ -239,17 +239,19 @@ export default function RadarScopePanel({
         continue
       }
 
+      // Hide retained positions once too old for the latest frame, before
+      // any trail mutation or ping. Raw records fall back to frame time.
+      const ts = parseFrameTs(ac.positionTimestamp ?? ac.timestamp)
+      if (parseFrameTs(ac.timestamp) - ts > TRAIL_STALE_MS) continue
+
       const pos = projectToScope(
         ac.bearing_deg, ac.range_nm, maxRangeNm,
         SCOPE_CX, SCOPE_CY, SCOPE_MAX_R,
       )
 
-      // Trail bookkeeping. Note: gap-skip on null/NaN bearing_deg was
-      // handled by the passthrough branch above, so the trail is only
-      // ever mutated here for valid contacts. If a contact disappears
-      // for a frame and reappears later, the staleness check below
-      // will clear the trail appropriately.
-      const ts = parseFrameTs(ac.timestamp)
+      // Trail bookkeeping uses position time so merged position-less frames
+      // neither duplicate fixes nor restart pings. A fresh position after a
+      // long gap starts a new history; invalid raw records pass through above.
       let history = trails.get(ac.icao)
       if (!history) {
         history = []
@@ -279,7 +281,10 @@ export default function RadarScopePanel({
           return { x: r2(p.x), y: r2(p.y) }
         })
 
-      result.push({ ...ac, x: r2(pos.x), y: r2(pos.y), trailPoints })
+      result.push({
+        ...ac, x: r2(pos.x), y: r2(pos.y), trailPoints,
+        pingTs: history[history.length - 1].ts,
+      })
     }
     return result
   }, [adsbAircraft, maxRangeNm, trailsRef])
@@ -316,6 +321,22 @@ export default function RadarScopePanel({
               // The group handles marker/label clicks and keyboard activation;
               // trails and selected decorations ignore pointer events to avoid toggles.
               return (
+                <Fragment key={ac.icao}>
+                  {/* Keep the ping behind the marker group; fresh fixes remount it. */}
+                  {Number.isFinite(ac.pingTs) && (
+                    <circle
+                      key={`ping-${ac.icao}-${ac.pingTs}`}
+                      data-testid="radar-blip-ping"
+                      className="radar-blip-ping"
+                      cx={r2(ac.x)}
+                      cy={r2(ac.y)}
+                      r={r2(4)}
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth={r2(1)}
+                      pointerEvents="none"
+                    />
+                  )}
                 <g
                   key={ac.icao}
                   data-testid="radar-blip"
@@ -688,6 +709,7 @@ export default function RadarScopePanel({
                     </g>
                   )}
                 </g>
+                </Fragment>
               )
             })}
             {/* eslint-enable react-hooks/refs */}

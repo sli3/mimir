@@ -4,6 +4,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import { projectToScope, isWithinRange, isValidContact, isAdsbFrequency, hasPosition } from '../components/radar/projection.js'
 import RadarScopePanel from '../components/RadarScopePanel.jsx'
 import { derivePredictionVector, projectPosition } from '../utils/pathPrediction.js'
+import { mergeAircraftRecord } from '../utils/mergeAircraftRecord.js'
 
 // Scope geometry constants mirrored from RadarScopePanel.jsx so position
 // assertions do not hardcode magic numbers in every test.
@@ -373,6 +374,101 @@ describe('RadarScopePanel', () => {
   })
 
   describe('breadcrumb trail (Phase 50)', () => {
+    it('keeps merged position-less frames out of trails and only restarts pings for fresh fixes', () => {
+      // Use the same pure merge as useSocket, including its retained position.
+      const firstTs = '2026-12-03T00:00:00.000Z'
+      const trailsRef = { current: new Map() }
+      let ac = mergeAircraftRecord(null, {
+        icao: 'ABC123', bearing_deg: 45, range_nm: 10, timestamp: firstTs,
+      }, Date.parse(firstTs))
+      const { container, rerender } = render(
+        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+      )
+      const firstPing = screen.getByTestId('radar-blip-ping')
+      expect(firstPing).toHaveAttribute('pointer-events', 'none')
+      expect(firstPing).toHaveAttribute('fill', 'none')
+      expect(firstPing).toHaveAttribute('stroke', 'var(--accent)')
+      expect(firstPing).toHaveClass('radar-blip-ping')
+      expect(container.querySelector('polyline')).toBeNull()
+
+      for (const frame of [
+        { timestamp: '2026-12-03T00:00:01.000Z', callsign: 'TEST1' },
+        { timestamp: '2026-12-03T00:00:02.000Z', bearing_deg: null, range_nm: null },
+      ]) {
+        ac = mergeAircraftRecord(ac, { icao: 'ABC123', ...frame }, Date.parse(frame.timestamp))
+        rerender(
+          <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+        )
+        expect(container.querySelector('polyline')).toBeNull()
+        // DOM identity verifies that React kept the same keyed ping element.
+        expect(screen.getByTestId('radar-blip-ping')).toBe(firstPing)
+        expect(trailsRef.current.get('ABC123')).toHaveLength(1)
+      }
+
+      const nextTs = '2026-12-03T00:00:03.000Z'
+      ac = mergeAircraftRecord(ac, {
+        icao: 'ABC123', bearing_deg: 50, range_nm: 10, timestamp: nextTs,
+      }, Date.parse(nextTs))
+      rerender(
+        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+      )
+      const nextPing = screen.getByTestId('radar-blip-ping')
+      expect(nextPing).not.toBe(firstPing)
+      expect(firstPing.isConnected).toBe(false)
+      expect(container.querySelector('polyline')).not.toBeNull()
+      expect(trailsRef.current.get('ABC123')).toEqual([
+        { bearing_deg: 45, range_nm: 10, ts: Date.parse(firstTs) },
+        { bearing_deg: 50, range_nm: 10, ts: Date.parse(nextTs) },
+      ])
+      const pos = projectToScope(50, 10, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      expect(nextPing).toHaveAttribute('cx', String(r2(pos.x)))
+      expect(nextPing).toHaveAttribute('cy', String(r2(pos.y)))
+      expect(container.innerHTML).not.toContain('NaN')
+    })
+
+    it('hides stale merged positions without clearing or extending stored history', () => {
+      const timestamp = '2026-12-03T00:00:00.000Z'
+      const trailsRef = { current: new Map() }
+      let ac = mergeAircraftRecord(null, {
+        icao: 'ABC123', bearing_deg: 45, range_nm: 10, timestamp,
+      }, Date.parse(timestamp))
+      const { rerender } = render(
+        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+      )
+      const history = [...trailsRef.current.get('ABC123')]
+      // Exactly 90 seconds remains visible; only a larger gap expires it.
+      for (const frameTs of ['2026-12-03T00:01:30.000Z', '2026-12-03T00:01:30.001Z']) {
+        ac = mergeAircraftRecord(ac, { icao: 'ABC123', timestamp: frameTs }, Date.parse(frameTs))
+        rerender(
+          <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} trailsRef={trailsRef} />
+        )
+        if (frameTs === '2026-12-03T00:01:30.000Z') {
+          expect(screen.getByTestId('radar-blip')).toBeInTheDocument()
+          expect(screen.getByTestId('radar-blip-ping')).toBeInTheDocument()
+        } else {
+          expect(screen.queryByTestId('radar-blip')).toBeNull()
+          expect(screen.queryByTestId('radar-blip-ping')).toBeNull()
+        }
+        expect(trailsRef.current.get('ABC123')).toEqual(history)
+      }
+    })
+
+    it('draws no ping for a raw invalid-position record passing through stored history', () => {
+      const ac = { icao: 'ABC123', bearing_deg: 45, range_nm: 10, timestamp: '2026-12-03T00:00:00.000Z' }
+      const { rerender } = render(
+        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} />
+      )
+      expect(screen.getByTestId('radar-blip-ping')).toBeInTheDocument()
+      rerender(
+        <RadarScopePanel
+          adsbAircraft={{ ABC123: { ...ac, bearing_deg: null, timestamp: '2026-12-03T00:00:01.000Z' } }}
+          focusedFreq={TUNED_FREQ}
+        />
+      )
+      expect(screen.getByTestId('radar-blip')).toBeInTheDocument()
+      expect(screen.queryByTestId('radar-blip-ping')).toBeNull()
+    })
+
     it('renders no trail on first sighting (only the current blip)', () => {
       const adsbAircraft = {
         ABC123: { icao: 'ABC123', callsign: 'TEST1', bearing_deg: 45, range_nm: 10, timestamp: '1970-01-01T00:00:01.000Z' },

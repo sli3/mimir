@@ -758,6 +758,43 @@ describe('useSocket', () => {
   describe('mergeAircraftRecord helper', () => {
     const NOW = 1753965600000
 
+    it.each([null, { icao: 'ABCDEF', positionTimestamp: '2026-12-03T00:00:00.000Z' }])(
+      'records the raw position timestamp for new and existing aircraft (%j)', (prev) => {
+        // Bearing/range alone establish a fix, without latitude/longitude.
+        const timestamp = '2026-12-03T00:00:01.000Z'
+        const data = { icao: 'ABCDEF', bearing_deg: 0, range_nm: 0, timestamp }
+        expect(mergeAircraftRecord(prev, data, NOW).positionTimestamp).toBe(timestamp)
+      }
+    )
+
+    it.each([
+      {},
+      { bearing_deg: null, range_nm: null, positionTimestamp: null },
+      { bearing_deg: undefined, range_nm: undefined, positionTimestamp: undefined },
+      { bearing_deg: NaN, range_nm: 10 },
+      { bearing_deg: 45 },
+      { range_nm: 10 },
+      { bearing_deg: 45, range_nm: Infinity },
+    ])('preserves position time when the incoming frame has no finite fix (%j)', (fields) => {
+      // A newer frame time must not make the retained position fresh again.
+      const prev = {
+        icao: 'ABCDEF', bearing_deg: 45, range_nm: 10,
+        positionTimestamp: '2026-12-03T00:00:00.000Z',
+      }
+      const timestamp = '2026-12-03T00:00:01.000Z'
+      const merged = mergeAircraftRecord(prev, { icao: 'ABCDEF', timestamp, ...fields }, NOW)
+      expect(merged.timestamp).toBe(timestamp)
+      expect(merged.positionTimestamp).toBe(prev.positionTimestamp)
+      expect(merged.receivedAt).toBe(NOW)
+    })
+
+    it.each([{}, { bearing_deg: NaN, range_nm: 10 }])(
+      'leaves positionTimestamp absent for a new aircraft without a finite fix (%j)', (fields) => {
+        const data = { icao: 'ABCDEF', timestamp: '2026-12-03T00:00:01.000Z', ...fields }
+        expect(mergeAircraftRecord(null, data, NOW)).not.toHaveProperty('positionTimestamp')
+      }
+    )
+
     it('mergeAircraftRecord: brand-new ICAO returns data with receivedAt = now', () => {
       const data = { icao: 'ABCDEF', callsign: 'JST681', altitude_ft: 37000 }
       const merged = mergeAircraftRecord(null, data, NOW)

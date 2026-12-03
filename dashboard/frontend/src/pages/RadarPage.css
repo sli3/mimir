@@ -357,8 +357,21 @@
   to { transform: translateX(120px); opacity: .2; }
 }
 
+/* A new position remounts this ring for a single expanding, fading ping. */
+.radar-shell .radar-blip-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: radar-blip-ping 1.2s ease-out forwards;
+}
+
+@keyframes radar-blip-ping {
+  from { transform: scale(1); opacity: .8; }
+  to { transform: scale(3); opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .radar-shell .prediction-glyph-pulse { animation: none; }
+  .radar-shell .radar-blip-ping { animation: none; display: none; }
 }
 
 @media (max-width: 900px) {
