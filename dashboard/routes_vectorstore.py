@@ -34,7 +34,7 @@ def api_vectorstore_points():
 
     Frequency metadata handling:
         * Seed data (RTL-ML) uses "center_freq_hz" key
-        * Live captures (capture_to_vectorstore.py) use "freq_hz" key
+        * Live captures (./mimir tool capture store) use "freq_hz" key
         * The endpoint reads "center_freq_hz" first, falling back to "freq_hz"
           to support both record types and ensure the /vectordb tooltip FREQ field
           displays correctly for seeded records.

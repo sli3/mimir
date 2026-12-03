@@ -181,7 +181,7 @@ function EmptyState({ count }) {
       <div className="vector-message">
         <div>NOT ENOUGH DATA YET</div>
         <div className="vector-message-detail">
-          Current record count: {count}. Run <code>tools/capture_to_vectorstore.py</code> to
+          Current record count: {count}. Run <code>./mimir tool capture store</code> to
           populate the vector store with live RF captures.
         </div>
       </div>

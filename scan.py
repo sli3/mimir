@@ -252,7 +252,7 @@ def main() -> None:
         if not cache_path.exists():
             logger.error(
                 "Demo cache not found: %s. Generate it with "
-                "tools/generate_demo_cache.py or pass --demo-cache.",
+                "./mimir tool offline demo-cache or pass --demo-cache.",
                 cache_path,
             )
             sys.exit(1)

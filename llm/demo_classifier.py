@@ -10,7 +10,7 @@ This is the demo-mode replacement for ``SignalClassifier``. It loads a
 JSON cache of pre-computed ``ClassificationResult`` objects keyed by
 ``(file_id, chunk_index)`` strings and returns them on ``classify()``
 without any network call. The cache is produced offline by
-``tools/generate_demo_cache.py``.
+``./mimir tool offline demo-cache``.
 
 The classifier mirrors ``SignalClassifier``'s public signature so
 downstream code (the scanner's AI loop, the dashboard) does not need to
@@ -77,7 +77,7 @@ class DemoSignalClassifier(SignalClassifier):
 
         Args:
             cache_path: Path to the JSON cache produced by
-                ``tools/generate_demo_cache.py``. If the file is missing,
+                ``./mimir tool offline demo-cache``. If the file is missing,
                 malformed, oversized, or has an unexpected top-level shape,
                 a warning is logged and ``self._cache`` is set to ``{}``.
                 The classifier remains safe to use; cache misses will

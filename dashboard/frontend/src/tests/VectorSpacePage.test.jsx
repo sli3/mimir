@@ -53,7 +53,7 @@ describe('VectorSpacePage', () => {
     await waitFor(() => {
       expect(screen.getByText(/NOT ENOUGH DATA YET/)).toBeInTheDocument()
     })
-    expect(screen.getByText(/capture_to_vectorstore.py/)).toBeInTheDocument()
+    expect(screen.getByText(/mimir tool capture store/)).toBeInTheDocument()
   })
 
   it('renders header with record count and reduction method', async () => {

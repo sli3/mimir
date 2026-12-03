@@ -12,7 +12,7 @@ Supports TWO devices via --device:
 
 For ADS-B specifically: the telescopic whip retracted to ~68mm (quarter-wave
 for 1090 MHz) gives noticeably better reception than the spiral discone, on
-either device (see tools/capture_to_vectorstore.py ANTENNA_PROFILES). This
+either device (see tools/capture/store.py ANTENNA_PROFILES). This
 tool prompts to check antenna length before the ADS-B sweep on both devices.
 
 Legal: Receive-only. Radiocommunications Act 1992 (Cth).
@@ -116,7 +116,7 @@ BAND_SWEEP = [
 BAND_KEYS = {b["band_key"]: b for b in BAND_SWEEP}
 
 # Pluto's stock tuning range (325 MHz - 3.8 GHz) only covers these two bands
-# out of BAND_SWEEP's six. Same scope as capture_to_vectorstore.py
+# out of BAND_SWEEP's six. Same scope as tools/capture/store.py
 # PLUTO_SUPPORTED_LABELS and tools/diagnose/gain.py's BAND_SWEEP.
 PLUTO_SUPPORTED_KEYS = ("ism", "adsb")
 
@@ -128,7 +128,7 @@ def _build_pluto_band_sweep() -> list[dict]:
     the existing BAND_SWEEP entries — only the gain model changes (combined
     gain_db instead of split lna/vga). Support and gain values are checked
     via band_supported_by_device(), the same helper
-    tools/capture_to_vectorstore.py uses, rather than re-deriving support
+    tools/capture/store.py uses, rather than re-deriving support
     logic here.
 
     Raises:
@@ -209,7 +209,7 @@ def sweep_band(band: dict, device: str = "hackrf") -> dict:
 
     # ADS-B specifically benefits from the telescopic whip retracted to
     # ~68mm (quarter-wave for 1090 MHz) over the spiral discone, on either
-    # device — same finding as tools/capture_to_vectorstore.py. Remind the
+    # device — same finding as tools/capture/store.py. Remind the
     # operator before this band's capture since the extension differs
     # sharply from other bands on the same physical whip.
     if band["name"] == "ADS-B":

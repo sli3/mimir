@@ -165,7 +165,7 @@ Australian frequency bands (legal to receive passively — no licence required):
 # ── ChromaDB distance scale reference ─────────────────────────────────────────
 # Explains to the LLM what the distance numbers mean.
 #
-# These bands come from tools/calibrate_thresholds.py (derive_thresholds) on
+# These bands come from tools/capture/calibrate.py (derive_thresholds) on
 # the 2026-11-26 Pluto run with current 7D embeddings, using ADS-B and ISM_LoRa
 # only. That run had no noise_floor pairs, so the novel cut-off equals the
 # different-type cut-off (0.012) and comes only from the ADS-B vs ISM_LoRa
