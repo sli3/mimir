@@ -10,12 +10,15 @@ LEGAL: Receive-only. Radiocommunications Act 1992 (Cth).
 
 import argparse
 import logging
+import math
 import os
 import signal
 import sys
 import time
 from pathlib import Path
 from types import FrameType
+
+import sigmf.error
 
 from core.config.loader import load_config
 from core.device.factory import build_device
@@ -34,6 +37,7 @@ from llm.demo_classifier import DemoSignalClassifier
 from modules.acars import AcarsSubscriber
 from modules.ais import AisSubscriber
 from modules.adsb import AdsbSubscriber
+from modules.adsb.constants import AU_ADSB_FREQUENCY_HZ, FREQ_TOLERANCE_HZ
 
 logging.basicConfig(
     level=logging.INFO,
@@ -67,6 +71,9 @@ def _parse_args() -> argparse.Namespace:
     found. Pass --device explicitly to force a specific driver — this is
     the manual override path for the six sub-325 MHz bands when the Pluto
     is the connected device.
+
+    Demo ADS-B replay defaults to the first suitable --demo-files capture,
+    falling back to the fixed capture unless --demo-files-adsb is explicit.
     """
     parser = argparse.ArgumentParser(
         description="Mimir — AI-powered passive RF spectrum scanner (RX only)."
@@ -108,7 +115,8 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help=(
             "Optional path to a .sigmf-meta file whose raw IQ is fed to the ADS-B "
-            "decode path during --demo mode. Defaults to "
+            "decode path during --demo mode. Defaults to the first --demo-files "
+            "file that is a 2 MSa/s, 1090 MHz capture, else "
             "data/captures/capture_1090030000hz_20260820_153307.sigmf-meta "
             "(relative to the project root). Must be a 2 MSa/s, 1090 MHz capture."
         ),
@@ -158,6 +166,37 @@ def _first_supported_freq(
     return None
 
 
+def _find_adsb_demo_file(demo_files: list[Path]) -> Path | None:
+    """Return the first non-empty 2 MSa/s ADS-B replay file, skipping invalid files.
+
+    The first capture must have a finite frequency within the ADS-B
+    producer's tolerance. Metadata failures are logged at DEBUG per file.
+    """
+    for path in demo_files:
+        try:
+            meta = _load_sigmf(path)
+            if float(meta.sample_rate) != 2_000_000.0:
+                raise ReplayFileError("ADS-B replay requires exactly 2 MSa/s")
+            captures = meta.get_captures()
+            core_freq = captures[0].get("core:frequency") if captures else None
+            if core_freq is None:
+                raise ReplayFileError("Missing core:frequency capture field")
+            core_freq_hz = float(core_freq)
+            if not math.isfinite(core_freq_hz):
+                raise ReplayFileError("core:frequency must be finite")
+            if abs(core_freq_hz - AU_ADSB_FREQUENCY_HZ) > FREQ_TOLERANCE_HZ:
+                raise ReplayFileError("Capture frequency outside ADS-B tolerance")
+            if int(meta.sample_count or 0) <= 0:
+                raise ReplayFileError("ADS-B replay requires non-empty samples")
+            return path
+        except (
+            ReplayFileError, sigmf.error.SigMFError, OSError, TypeError,
+            ValueError, KeyError, IndexError,
+        ) as exc:
+            logger.debug("Skipping ADS-B demo candidate %s: %s", path, exc)
+    return None
+
+
 def main() -> None:
     """Start the Mimir live scanner and dashboard.
 
@@ -175,7 +214,9 @@ def main() -> None:
     Ctrl+C cannot force-quit during cleanup; every wait there is time-bounded.
 
     Demo mode validates replay files and any explicit --demo-files-adsb
-    path before resolving the cache path or starting components.
+    path before resolving the cache path or starting components. Without an
+    explicit ADS-B path, it selects the first suitable replay file or falls
+    back to the fixed default capture.
     It reads the first file's device profile through the replay loader,
     which closes metadata files even when JSON parsing fails.
 
@@ -220,7 +261,8 @@ def main() -> None:
         # ACARS and AIS modules are NOT started because they need raw IQ and
         # no replay producer exists for them in this build. ADS-B IS started
         # via a second daemon producer (AdsbDemoProducer) that reads raw IQ
-        # from a separate SigMF file and feeds it directly into
+        # from an explicit file, the first suitable main replay file, or the
+        # fixed default capture and feeds it directly into
         # AdsbSubscriber.receive(), so RAW DECODE, FRAME INSPECTOR and the
         # /radar page populate during demo mode.
         # ------------------------------------------------------------------
@@ -231,11 +273,18 @@ def main() -> None:
                 logger.error("Demo file not found: %s", p)
             sys.exit(1)
 
-        adsb_demo_path = (
-            Path(args.demo_files_adsb)
-            if args.demo_files_adsb
-            else Path("data/captures/capture_1090030000hz_20260820_153307.sigmf-meta")
-        )
+        if args.demo_files_adsb:
+            adsb_demo_path = Path(args.demo_files_adsb)
+        else:
+            main_adsb_path = _find_adsb_demo_file(demo_files)
+            adsb_demo_path = main_adsb_path or Path(
+                "data/captures/capture_1090030000hz_20260820_153307.sigmf-meta"
+            )
+            logger.info(
+                "ADS-B decode path replays %s: %s",
+                "main demo file" if main_adsb_path is not None else "fixed default",
+                adsb_demo_path,
+            )
         explicit_adsb_demo = args.demo_files_adsb is not None
         if explicit_adsb_demo and not adsb_demo_path.exists():
             logger.error("ADS-B demo file not found: %s", adsb_demo_path)

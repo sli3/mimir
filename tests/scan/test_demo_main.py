@@ -29,7 +29,7 @@ from core.pipeline.capture import save_capture
 from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
 from dashboard.shared_state import BAND_PROFILES
-from scan import main
+from scan import _find_adsb_demo_file, main
 
 
 _FREQ_HZ = 98_000_000
@@ -182,10 +182,99 @@ class TestDemoArgumentValidation:
         assert exc_info.value.code != 0
 
 
+class TestFindAdsbDemoFile:
+    """Check ADS-B candidate selection without starting replay components."""
+
+    def test_skips_fm_and_returns_first_adsb_file(self, tmp_path: Path) -> None:
+        """Skip a real FM capture and select the first suitable ADS-B file."""
+        fm_path = _build_one_shot(tmp_path)
+        adsb_paths = [
+            save_capture(
+                _make_samples(),
+                freq_hz=1_090_000_000,
+                sample_rate_hz=_SAMPLE_RATE_HZ,
+                output_dir=tmp_path,
+            )
+            for _ in range(2)
+        ]
+
+        assert _find_adsb_demo_file([fm_path, *adsb_paths]) == adsb_paths[0]
+        assert _find_adsb_demo_file([fm_path]) is None
+
+    @pytest.mark.parametrize(
+        ("sample_rate", "captures", "sample_count"),
+        [
+            (1_000_000, [{"core:frequency": 1_090_000_000}], 16_384),
+            (2_000_000, [{}], 16_384),
+            (2_000_000, [], 16_384),
+            (2_000_000, [{"core:frequency": float("nan")}], 16_384),
+            (2_000_000, [{"core:frequency": float("inf")}], 16_384),
+            (2_000_000, [{"core:frequency": 1_090_000_000}], 0),
+        ],
+    )
+    def test_skips_unsuitable_metadata(
+        self, sample_rate: float, captures: list[dict], sample_count: int
+    ) -> None:
+        """Reject wrong rates, missing or non-finite frequencies, and no samples."""
+        unsuitable_path = Path("unsuitable.sigmf-meta")
+        valid_path = Path("valid.sigmf-meta")
+        unsuitable = MagicMock(sample_rate=sample_rate, sample_count=sample_count)
+        unsuitable.get_captures.return_value = captures
+        valid = MagicMock(sample_rate=2_000_000, sample_count=16_384)
+        valid.get_captures.return_value = [{"core:frequency": 1_090_000_000}]
+
+        with patch("scan._load_sigmf", side_effect=[unsuitable, valid]):
+            assert _find_adsb_demo_file([unsuitable_path, valid_path]) == valid_path
+        with patch("scan._load_sigmf", return_value=unsuitable):
+            assert _find_adsb_demo_file([unsuitable_path]) is None
+
+    def test_no_candidates_returns_none(self) -> None:
+        """An empty candidate list has no ADS-B replay file."""
+        assert _find_adsb_demo_file([]) is None
+
+
 # ── Branch dispatch tests ─────────────────────────────────────────────────────
 
 class TestDemoBranch:
     """Tests proving the demo branch executes and skips live-only setup."""
+
+    @pytest.mark.parametrize("explicit_adsb", [False, True])
+    def test_adsb_demo_uses_main_capture_unless_explicit(
+        self, tmp_path: Path, explicit_adsb: bool
+    ) -> None:
+        """Use a suitable main capture by default, with an explicit path winning."""
+        meta_path = save_capture(
+            _make_samples(),
+            freq_hz=1_090_000_000,
+            sample_rate_hz=_SAMPLE_RATE_HZ,
+            output_dir=tmp_path,
+        )
+        cache_path = tmp_path / "demo_cache.json"
+        _write_cache(cache_path)
+        expected_path = meta_path
+        argv = [
+            "scan.py", "--demo", "--demo-files", str(meta_path),
+            "--demo-cache", str(cache_path),
+        ]
+        if explicit_adsb:
+            expected_path = tmp_path / "explicit.sigmf-meta"
+            expected_path.touch()
+            argv.extend(["--demo-files-adsb", str(expected_path)])
+
+        mocks, stack = _apply_patches(_patch_dependencies())
+        mocks[1].return_value.start_ai_only.side_effect = KeyboardInterrupt
+        try:
+            with patch.object(sys, "argv", argv):
+                with pytest.raises(SystemExit) as exc_info:
+                    main()
+                assert exc_info.value.code == 0
+            mocks[12].assert_called_once_with(
+                sigmf_path=expected_path,
+                adsb_subscriber=mocks[8].return_value,
+            )
+            mocks[12].return_value.start.assert_called_once()
+        finally:
+            _stop_all(stack)
 
     def test_demo_device_attributes(self, tmp_path: Path) -> None:
         """DemoDevice.is_open is False, close() is a no-op, and any other
