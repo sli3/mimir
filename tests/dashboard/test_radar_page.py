@@ -1,24 +1,21 @@
 """
-tests/dashboard/test_radar_page.py — /radar page route tests
+Tests for the dashboard's four React page routes.
 
-Tests that the /radar Flask route requests the React app's index.html
-from dashboard/static, using a temporary HTML stub so no frontend build
-is required.
+Check that each route serves index.html from the app's current static
+folder using a temporary HTML stub, and verify the default static path.
 
 Run with:
     uv run pytest tests/dashboard/test_radar_page.py -v
 """
 
 import sys
-import os
+from collections.abc import Iterator
 from pathlib import Path
 
-import flask
 import pytest
-from flask import Response
 from flask.testing import FlaskClient
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from dashboard.server import app
 
@@ -26,40 +23,35 @@ from dashboard.server import app
 @pytest.fixture
 def stub_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> dict[str, str]:
-    """Serve a temporary HTML stub and record the route's requested path."""
-    (tmp_path / "index.html").write_text('<div id="root"></div>', encoding="utf-8")
-    real_send_from_directory = flask.send_from_directory
-    requested: dict[str, str] = {}
-
-    def send_stub(directory: str, filename: str) -> Response:
-        """Record the requested path and serve the temporary HTML stub."""
-        requested["directory"] = directory
-        requested["filename"] = filename
-        return real_send_from_directory(tmp_path, filename)
-
-    monkeypatch.setattr(flask, "send_from_directory", send_stub)
-    return requested
+) -> str:
+    """Redirect the app's static folder to a temporary index.html stub."""
+    body = '<div id="root"></div>'
+    (tmp_path / "index.html").write_text(body, encoding="utf-8")
+    monkeypatch.setattr(app, "static_folder", str(tmp_path))
+    return body
 
 
 @pytest.fixture
-def client():
-    """Flask test client for the dashboard server."""
+def client() -> Iterator[FlaskClient]:
+    """Yield a Flask test client for the dashboard server."""
     app.config["TESTING"] = True
     with app.test_client() as c:
         yield c
 
 
-class TestRadarPage:
-    """Tests for GET /radar."""
+class TestPageRoutes:
+    """Tests for the React page routes and their default static folder."""
 
-    def test_radar_route_returns_200_and_serves_html(
-        self, client: FlaskClient, stub_index: dict[str, str]
+    @pytest.mark.parametrize("route", ["/", "/vectordb", "/radar", "/replay"])
+    def test_route_returns_200_and_serves_html(
+        self, client: FlaskClient, stub_index: str, route: str
     ) -> None:
-        """GET /radar serves the index stub and closes the response deterministically."""
-        with client.get("/radar") as response:
+        """Each page serves the stub and closes its response deterministically."""
+        with client.get(route) as response:
             assert response.status_code == 200
             assert "html" in response.mimetype
-            assert b'<div id="root">' in response.data
-            assert stub_index["filename"] == "index.html"
-            assert Path(stub_index["directory"]).parts[-2:] == Path("dashboard/static").parts
+            assert response.data == stub_index.encode("utf-8")
+
+    def test_default_static_folder(self) -> None:
+        """The app defaults to dashboard/static without the stub fixture."""
+        assert Path(app.static_folder).parts[-2:] == ("dashboard", "static")

@@ -4,23 +4,28 @@ Legal: Receive-only. Radiocommunications Act 1992 (Cth).
        No transmission. Jurisdiction: AU/SA. Authority: ACMA.
 """
 
-import os
+from flask import Response, send_from_directory
 
 import dashboard.server as _server
 
 
+def _serve_index() -> Response:
+    """Serve index.html from the app's current static folder.
+
+    Read static_folder at call time so tests can redirect it. Flask types
+    it as str or None, but the dashboard app always sets it to "static".
+    """
+    return send_from_directory(_server.app.static_folder, "index.html")
+
+
 @_server.app.route("/")
-def index():
-    """Serve the React app for the main dashboard page."""
-    from flask import send_from_directory
-    return send_from_directory(
-        os.path.join(os.path.dirname(__file__), "static"),
-        "index.html"
-    )
+def index() -> Response:
+    """Serve the main React dashboard from the app's current static folder."""
+    return _serve_index()
 
 
 @_server.app.route("/vectordb")
-def vector_space_page():
+def vector_space_page() -> Response:
     """Serve the React app for the isolated vector-space visualisation page.
 
     The /vectordb route is reached directly; the React entry point then
@@ -28,17 +33,13 @@ def vector_space_page():
     of the main dashboard App.
 
     Returns:
-        Flask response: The index.html file for the VectorSpacePage React app.
+        Response: index.html from the app's current static folder.
     """
-    from flask import send_from_directory
-    return send_from_directory(
-        os.path.join(os.path.dirname(__file__), "static"),
-        "index.html"
-    )
+    return _serve_index()
 
 
 @_server.app.route("/radar")
-def radar_page():
+def radar_page() -> Response:
     """Serve the React app for the isolated radar scope page.
 
     The /radar route is reached directly; the React entry point
@@ -46,17 +47,13 @@ def radar_page():
     instead of the main dashboard App.
 
     Returns:
-        Flask response: The index.html file for the RadarPage React app.
+        Response: index.html from the app's current static folder.
     """
-    from flask import send_from_directory
-    return send_from_directory(
-        os.path.join(os.path.dirname(__file__), "static"),
-        "index.html"
-    )
+    return _serve_index()
 
 
 @_server.app.route("/replay")
-def replay_page():
+def replay_page() -> Response:
     """Serve the React app for the replay page.
 
     The /replay route is reached directly; the React entry point
@@ -64,10 +61,6 @@ def replay_page():
     instead of the main dashboard App.
 
     Returns:
-        Flask response: The index.html file for the ReplayPage React app.
+        Response: index.html from the app's current static folder.
     """
-    from flask import send_from_directory
-    return send_from_directory(
-        os.path.join(os.path.dirname(__file__), "static"),
-        "index.html"
-    )
+    return _serve_index()
