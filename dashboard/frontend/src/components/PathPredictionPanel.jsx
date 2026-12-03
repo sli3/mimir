@@ -20,7 +20,7 @@ const HIGH_TURN_RATE_DEG_PER_SEC = 3.0
 
 /**
  * Render the selected aircraft's prediction summary and anomaly chips.
- * No selection leaves an empty placeholder; a missing current position keeps
+ * No selection shows a selection hint; a missing current position keeps
  * its message. Fewer than two fixes shows gathering text and vector-independent
  * flags. With a vector, a circular glyph and identity sit beside the manual
  * LLM reasoning column, stacking at narrow widths.
@@ -73,17 +73,19 @@ export default function PathPredictionPanel({
   }, [selectedIcao, adsbAircraft]) // eslint-disable-line react-hooks/exhaustive-deps
   // trailsRef is a stable ref; including it would not change memo hits.
 
-  // No selection or a missing selected aircraft leaves an empty placeholder;
-  // AircraftDetailPanel owns the selection prompt. A selected aircraft failing
+  // No selection or a missing selected aircraft shows a selection hint.
+  // A selected aircraft failing
   // isValidContact (missing position or outside the displayed range) keeps the
   // current-position message, since prediction requires a valid contact.
   if (!selected) {
     return (
       <div className="radar-prediction-panel">
         <div
-          className="radar-prediction-placeholder"
+          className="radar-prediction-placeholder radar-prediction-placeholder-empty"
           data-testid="radar-prediction-placeholder"
-        />
+        >
+          Select an aircraft to see its predicted path
+        </div>
       </div>
     )
   }

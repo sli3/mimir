@@ -21,14 +21,15 @@ const makeTrailsRef = (entries = {}) => ({
 
 describe('PathPredictionPanel', () => {
   describe('no-selection state', () => {
-    it('renders an empty placeholder when selectedIcao is null', () => {
+    it('renders a selection hint when selectedIcao is null', () => {
       render(
         <PathPredictionPanel adsbAircraft={{}} selectedIcao={null} />
       )
-      // The selection prompt lives only in AircraftDetailPanel.
+      // The prediction panel shows its own centred selection hint.
       const placeholder = screen.getByTestId('radar-prediction-placeholder')
       expect(placeholder).toBeInTheDocument()
-      expect(placeholder.textContent).toBe('')
+      expect(placeholder.textContent).toBe('Select an aircraft to see its predicted path')
+      expect(placeholder).toHaveClass('radar-prediction-placeholder-empty')
     })
   })
 
@@ -258,7 +259,20 @@ describe('PathPredictionPanel', () => {
         )
       }).not.toThrow()
       expect(screen.getByTestId('radar-prediction-placeholder').textContent)
-        .toBe('')
+        .toBe('Select an aircraft to see its predicted path')
+    })
+
+    it('keeps the current-position message for an invalid selected contact', () => {
+      render(
+        <PathPredictionPanel
+          adsbAircraft={{ ABC123: makeAc({ bearing_deg: null, range_nm: null }) }}
+          selectedIcao="ABC123"
+        />
+      )
+      const placeholder = screen.getByTestId('radar-prediction-placeholder')
+      expect(placeholder.textContent).toBe('No current position for selected aircraft')
+      expect(screen.queryByText('Select an aircraft to see its predicted path')).not.toBeInTheDocument()
+      expect(placeholder).not.toHaveClass('radar-prediction-placeholder-empty')
     })
 
     it('renders the no-selection state when adsbAircraft is undefined (default)', () => {

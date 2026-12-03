@@ -324,6 +324,11 @@
   font-size: var(--fs-label);
 }
 
+.radar-shell .radar-prediction-placeholder-empty {
+  justify-content: center;
+  text-align: center;
+}
+
 .radar-shell .radar-side-column .radar-prediction-reasoning {
   display: flex;
   flex-direction: column;
