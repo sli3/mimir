@@ -10,6 +10,16 @@ AU_ADSB_FREQUENCY_HZ: int = 1_090_000_000
 # Accept anything within 2 MHz of the ADS-B centre frequency
 FREQ_TOLERANCE_HZ: int = 2_000_000
 
+# Maximum age of an aircraft's last fix used as a local CPR reference.
+# At 1500 kt, 30 s covers 12.5 NM, well inside the 180 NM CPR half-zone.
+LOCAL_REF_MAX_AGE_SEC: float = 30.0
+
+# Maximum plausible aircraft speed for local fixes, matching pyModeS's default.
+LOCAL_MAX_SPEED_KT: float = 1500.0
+
+# Cadence for cumulative subscriber and decoder statistics in the log.
+STATS_LOG_INTERVAL_SEC: float = 60.0
+
 # Receiver reference position.
 #
 # NOT used for primary position decoding — PipeDecoder

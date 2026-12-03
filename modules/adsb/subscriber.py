@@ -2,6 +2,7 @@
 
 Receives raw IQ chunks from ScanRunner, demodulates and decodes them
 in a background daemon thread, and broadcasts decoded aircraft messages.
+Cumulative chunk, candidate frame and decoder counts are logged periodically.
 
 Legal: passive receive only.  Radiocommunications Act 1992 (Cth).
 Jurisdiction: AU / SA.  Authority: ACMA.
@@ -15,7 +16,11 @@ from collections.abc import Callable
 
 import numpy as np
 
-from modules.adsb.constants import AU_ADSB_FREQUENCY_HZ, FREQ_TOLERANCE_HZ
+from modules.adsb.constants import (
+    AU_ADSB_FREQUENCY_HZ,
+    FREQ_TOLERANCE_HZ,
+    STATS_LOG_INTERVAL_SEC,
+)
 from modules.adsb.demodulator import AdsbDemodulator
 from modules.adsb.decoder import FLUSH_INTERVAL_SEC, AdsbDecoder
 from modules.adsb.bearing_tracker import BearingTracker
@@ -24,10 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 class AdsbSubscriber:
-    """Subscriber on the shared IQ bus for ADS-B decoding."""
+    """Decode shared IQ chunks, broadcast reports and log cumulative counts."""
 
     def __init__(self, broadcast_fn: Callable, scan_result_fn: Callable | None = None) -> None:
-        """Initialise the subscriber with broadcast and scan result callbacks.
+        """Initialise callbacks, decoder state and processing counts.
 
         Args:
             broadcast_fn: Called with an ``AdsbMessage`` when a frame
@@ -44,6 +49,9 @@ class AdsbSubscriber:
         self._decoder = AdsbDecoder()
         self._bearing_tracker = BearingTracker()
         self._last_harvest_ts: float = time.monotonic()
+        self._last_stats_ts: float = time.monotonic()
+        self._iq_chunks: int = 0
+        self._candidate_frames: int = 0
 
     def receive(
         self,
@@ -94,6 +102,8 @@ class AdsbSubscriber:
         Both paths must produce the identical payload shape: bearing
         tracker update first, then attach bearing/range fields, then
         broadcast and scan_result callbacks.
+        The existing TD-48-1 stop() race with the decode thread is accepted;
+        this helper adds no lock.
         """
         harvested = self._decoder.flush()
         for msg in harvested:
@@ -113,6 +123,9 @@ class AdsbSubscriber:
         to emit the ``adsb_aircraft`` event and ``scan_result_fn`` (if
         provided) to emit a ground-truth ``scan_result`` event that
         bypasses the LLM pipeline (confidence = 1.0).
+        Counts dequeued IQ chunks and demodulated candidate frames, and logs
+        those totals with decoder statistics on a monotonic 60 s cadence.
+        Frames receive decode times from the decoder, not capture times.
         """
         while self._running:
             now = time.monotonic()
@@ -124,13 +137,23 @@ class AdsbSubscriber:
                 # Reset outside the try so a continuously failing harvest
                 # retries on the FLUSH_INTERVAL_SEC cadence, not every iteration.
                 self._last_harvest_ts = now
+            if now - self._last_stats_ts >= STATS_LOG_INTERVAL_SEC:
+                logger.info(
+                    "ADS-B stats: iq_chunks=%d candidate_frames=%d decoder=%s",
+                    self._iq_chunks,
+                    self._candidate_frames,
+                    self._decoder.stats(),
+                )
+                self._last_stats_ts = now
             try:
                 iq_chunk, freq_hz, sample_rate_hz = self._queue.get(timeout=0.1)
             except queue.Empty:
                 continue
 
             try:
+                self._iq_chunks += 1
                 hex_strings = self._demodulator.demodulate(iq_chunk)
+                self._candidate_frames += len(hex_strings)
                 for raw_hex in hex_strings:
                     msg = self._decoder.decode(raw_hex)
                     if msg is not None:

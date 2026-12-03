@@ -1,15 +1,20 @@
 """Tests for AdsbSubscriber — lifecycle, queue, frequency filter, scan loop integration, flush harvest."""
 
+import logging
+import queue
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
 from core.config.loader import MimirConfig
 from core.pipeline.scanner import ScanRunner
 from modules.adsb import AdsbSubscriber
-from modules.adsb.constants import AU_ADSB_FREQUENCY_HZ
+from modules.adsb.constants import AU_ADSB_FREQUENCY_HZ, STATS_LOG_INTERVAL_SEC
 from modules.adsb.message import AdsbMessage
 from tests.wait_helpers import wait_until
 
@@ -604,3 +609,75 @@ class TestAdsbSubscriber:
         assert isinstance(broadcast_messages[0].range_nm, float)
         assert len(scan_result_messages) == 1
         assert scan_result_messages[0] is broadcast_messages[0]
+
+    def test_periodic_stats_preserve_bearing_and_range_broadcasts(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Log cumulative counts on cadence, including idle iterations."""
+        broadcasts: list[AdsbMessage] = []
+        scan_results: list[AdsbMessage] = []
+        sub = AdsbSubscriber(
+            broadcast_fn=broadcasts.append, scan_result_fn=scan_results.append,
+        )
+        msg = AdsbMessage(
+            icao="ABC123", callsign=None, altitude_ft=35000,
+            latitude=-34.0, longitude=138.0, groundspeed=None,
+            track=None, vertical_rate=None, raw_hex="00" * 14,
+            timestamp=datetime.fromtimestamp(1000.0, timezone.utc),
+        )
+        sub._demodulator.demodulate = MagicMock(
+            return_value=["00" * 14, "11" * 14],
+        )
+        sub._decoder.decode = MagicMock(side_effect=[msg, None])
+        sub._decoder.stats = MagicMock(
+            return_value={"frames_in": 2, "accepted": 1},
+        )
+        sub._harvest_and_broadcast = MagicMock()
+        sub._last_harvest_ts = 0.0
+        sub._last_stats_ts = 0.0
+        interval = STATS_LOG_INTERVAL_SEC
+        clock = MagicMock(
+            side_effect=[
+                interval - 1.0, interval, interval + 0.5, 2 * interval,
+            ],
+        )
+        # Replace the subscriber's clock, leaving logging and pytest alone.
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.time", SimpleNamespace(monotonic=clock),
+        )
+        iq_chunk = np.zeros(100, dtype=np.complex64)
+        iterations = 0
+
+        def next_chunk(timeout: float) -> tuple[np.ndarray, float, float]:
+            """Deliver one chunk, then idle until the second log interval."""
+            nonlocal iterations
+            iterations += 1
+            if iterations == 1:
+                return iq_chunk, float(AU_ADSB_FREQUENCY_HZ), 2_000_000.0
+            if iterations == 4:
+                sub._running = False
+            raise queue.Empty
+
+        sub._queue.get = MagicMock(side_effect=next_chunk)
+        sub._running = True
+        with caplog.at_level(logging.INFO, logger="modules.adsb.subscriber"):
+            sub._decode_loop()
+
+        stats_lines = [
+            record.getMessage() for record in caplog.records
+            if record.getMessage().startswith("ADS-B stats:")
+        ]
+        assert len(stats_lines) == 2
+        for line in stats_lines:
+            assert "iq_chunks=1 candidate_frames=2" in line
+            assert "decoder={'frames_in': 2, 'accepted': 1}" in line
+        assert sub._iq_chunks == 1
+        assert sub._candidate_frames == 2
+        assert sub._decoder.stats.call_count == 2
+        assert broadcasts == [msg]
+        assert scan_results == [msg]
+        assert isinstance(msg.bearing_deg, float)
+        assert msg.delta_r_deg_per_sec is None  # Bearing rate in degrees/s.
+        assert isinstance(msg.range_nm, float) and msg.range_nm > 0.0
