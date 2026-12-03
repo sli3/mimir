@@ -14,11 +14,11 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from dashboard.shared_state import BAND_PROFILES
-from tools import diagnose_threshold
+from tools.diagnose import threshold as diagnose_threshold
 
 
 class TestDiagnoseThreshold:
-    """Tests for the diagnose_threshold tool."""
+    """Tests for the diagnose threshold subcommand with mocked capture."""
 
     def test_sweep_band_recommends_threshold(self, monkeypatch):
         """Mock capture and PSD, assert sweep_band returns a recommended threshold."""

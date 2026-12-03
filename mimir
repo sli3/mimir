@@ -6,7 +6,7 @@ cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 readonly PY=.venv-scan/bin/python
 readonly SDR_TOOLS=(
     calibrate_thresholds diagnose_threshold capture_to_vectorstore
-    diagnose_pluto_gain diagnose_fingerprints compare_decode_rate
+    diagnose_pluto_gain diagnose_fingerprints compare_decode_rate diagnose
 )
 
 # Show the available commands without requesting confirmation.

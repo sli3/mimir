@@ -264,6 +264,27 @@ def test_offline_package_tool_arguments(fake_repo: Path) -> None:
     assert "This tool opens the SDR" not in result.stdout
 
 
+def test_diagnose_package_tool_arguments(fake_repo: Path) -> None:
+    """Mark diagnose as using the SDR and forward its subcommand as a module."""
+    package = fake_repo / "tools/diagnose"
+    package.mkdir()
+    (package / "__main__.py").touch()
+    listing = run_launcher(fake_repo, "tool")
+    assert listing.returncode == 0
+    assert "  diagnose (uses the SDR)" in listing.stdout.splitlines()
+
+    result = run_launcher(
+        fake_repo, "tool", "diagnose", "threshold", "--band", "adsb", stdin="\n"
+    )
+    assert result.returncode == 0
+    assert recorded_arguments(fake_repo) == [
+        "-s", "-m", "tools.diagnose", "threshold", "--band", "adsb",
+    ]
+    warning = "This tool opens the SDR (receive only)."
+    assert warning in result.stdout
+    assert result.stdout.index(warning) < result.stdout.index("Press Enter")
+
+
 def test_demo_auto_pick(fake_repo: Path) -> None:
     """Choose the newest complete cached capture over incomplete ones."""
     add_capture(fake_repo, "older", 100)

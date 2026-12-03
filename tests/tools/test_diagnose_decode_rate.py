@@ -1,18 +1,19 @@
-"""Smoke tests for decode-rate counting and CLI flow using mocked hardware."""
+"""Check diagnose decode-rate counting and execution with mocked hardware."""
 
+import argparse
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-from tools import compare_decode_rate
+from tools.diagnose import decode_rate as compare_decode_rate
 
 
 def test_run_capture_counts_accepted_frames(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Count accepted frames and aircraft during one mocked capture iteration."""
+    """Count accepted frames and aircraft in one diagnose decode-rate step."""
     device = MagicMock()
     device.read_samples.return_value = np.zeros(8, dtype=np.complex64)
     demodulator = MagicMock()
@@ -42,7 +43,7 @@ def test_run_capture_counts_accepted_frames(
 def test_print_summary_labels_combined_frame_types(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Label the summary with the combined DF4/5/17/18 frame types."""
+    """Label diagnose decode-rate's summary with combined DF4/5/17/18 types."""
     hackrf = compare_decode_rate.DecodeStats(device_name="HackRF One")
     pluto = compare_decode_rate.DecodeStats(device_name="ADALM-PLUTO")
 
@@ -54,7 +55,7 @@ def test_print_summary_labels_combined_frame_types(
 def test_main_skip_pluto_uses_only_mocked_hackrf_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Return success without a Pluto capture when --skip-pluto is supplied."""
+    """Forward parsed --skip-pluto to diagnose decode-rate's mocked capture."""
     stats = compare_decode_rate.DecodeStats(device_name="HackRF One")
     capture_hackrf = MagicMock(return_value=stats)
     capture_pluto = MagicMock()
@@ -63,7 +64,10 @@ def test_main_skip_pluto_uses_only_mocked_hackrf_capture(
     monkeypatch.setattr(compare_decode_rate, "_capture_pluto", capture_pluto)
     monkeypatch.setattr(compare_decode_rate.logging, "basicConfig", MagicMock())
 
-    assert compare_decode_rate.main(["--skip-pluto", "--duration", "1"]) == 0
+    parser = argparse.ArgumentParser()
+    compare_decode_rate.add_arguments(parser)
+    args = parser.parse_args(["--skip-pluto", "--duration", "1"])
+    assert compare_decode_rate.run(args) == 0
 
     capture_hackrf.assert_called_once_with(
         1.0,

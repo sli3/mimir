@@ -1,32 +1,30 @@
 """
-tests/tools/test_diagnose_pluto_gain.py
+tests/tools/test_diagnose_gain.py
 Mimir RF Scanner — Pluto Gain Diagnostic Tool Tests
 
 All tests mock capture_iq_pluto and compute_psd so no hardware is required.
 """
 
-import sys
-import os
+import argparse
 from unittest.mock import patch, MagicMock
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-
-from tools import diagnose_pluto_gain
-from tools.diagnose_pluto_gain import (
+from tools.diagnose import gain as diagnose_pluto_gain
+from tools.diagnose.gain import (
     BAND_KEYS,
     BAND_SWEEP,
     GAIN_CANDIDATES,
     SPUR_MARGIN_DB,
-    main,
+    add_arguments,
+    run,
     sweep_band,
 )
 
 
 def _fake_samples(num_samples: int = 256_000) -> np.ndarray:
-    """Return a benign complex64 sample array of the requested length."""
+    """Supply inert complex64 samples to the diagnose gain capture mock."""
     return np.zeros(num_samples, dtype=np.complex64)
 
 
@@ -36,17 +34,17 @@ def _flat_psd_with_excursions(
     excursion_db: float = -50.0,
     num_excursions: int = 5,
 ) -> np.ndarray:
-    """A flat noise floor with exactly num_excursions bins above the margin."""
+    """Supply a synthetic gain-sweep PSD with a fixed excursion count."""
     psd = np.full(num_bins, floor_db, dtype=np.float64)
     psd[:num_excursions] = excursion_db
     return psd
 
 
 class TestSweepBand:
-    """Tests for sweep_band measurement logic."""
+    """Check diagnose gain measurements with mocked RX captures."""
 
-    def test_noise_floor_and_excursions_calculated_correctly(self):
-        """Median floor and excursion count are computed per gain step."""
+    def test_noise_floor_and_excursions_calculated_correctly(self) -> None:
+        """Measure median floor and excursions per mocked diagnose gain step."""
         psd = _flat_psd_with_excursions()
 
         with patch.object(
@@ -66,8 +64,8 @@ class TestSweepBand:
             assert excursions == 5
             assert max_db == pytest.approx(-50.0, abs=0.01)
 
-    def test_every_gain_within_pluto_range_and_in_candidates(self):
-        """No fabricated gain value: every swept gain is a valid candidate."""
+    def test_every_gain_within_pluto_range_and_in_candidates(self) -> None:
+        """Keep every diagnose gain capture within the original candidates."""
         with patch.object(
             diagnose_pluto_gain, "capture_iq_pluto", return_value=_fake_samples()
         ) as mock_capture, patch.object(
@@ -84,8 +82,8 @@ class TestSweepBand:
             assert 0.0 <= gain_db <= 74.5
             assert gain_db in GAIN_CANDIDATES
 
-    def test_capture_iq_pluto_used_and_capture_iq_never_called(self):
-        """The Pluto capture path is used; the HackRF path is never touched."""
+    def test_capture_iq_pluto_used_and_capture_iq_never_called(self) -> None:
+        """Use only the mocked Pluto capture path in diagnose gain."""
         with patch.object(
             diagnose_pluto_gain, "capture_iq_pluto", return_value=_fake_samples()
         ) as mock_pluto, patch.object(
@@ -93,7 +91,7 @@ class TestSweepBand:
             "compute_psd",
             return_value={"psd_db": _flat_psd_with_excursions()},
         ), patch(
-            "tools.diagnose_pluto_gain.capture_iq", create=True
+            "tools.diagnose.gain.capture_iq", create=True
         ) as mock_hackrf:
             for band in BAND_SWEEP:
                 sweep_band(band)
@@ -101,8 +99,8 @@ class TestSweepBand:
         assert mock_pluto.call_count > 0
         assert mock_hackrf.call_count == 0
 
-    def test_empty_psd_step_skips_without_aborting_sweep(self):
-        """An empty PSD skips one gain step; the rest of the sweep completes."""
+    def test_empty_psd_step_skips_without_aborting_sweep(self) -> None:
+        """Skip an empty PSD while completing the diagnose gain sweep."""
         good_psd = {"psd_db": _flat_psd_with_excursions()}
         empty_psd = {"psd_db": np.array([])}
         # First gain step yields an empty PSD; all subsequent steps are valid.
@@ -117,8 +115,8 @@ class TestSweepBand:
 
         assert len(result["rows"]) == len(GAIN_CANDIDATES) - 1
 
-    def test_per_step_exception_is_skipped_not_aborted(self):
-        """A RuntimeError from capture skips one gain step; the sweep continues."""
+    def test_per_step_exception_is_skipped_not_aborted(self) -> None:
+        """Continue diagnose gain after a mocked per-step capture failure."""
         # First gain step raises (e.g. a USB hiccup exhausting the read
         # retry); all subsequent steps capture valid samples.
         capture_responses = [RuntimeError("USB hiccup")] + [
@@ -139,26 +137,30 @@ class TestSweepBand:
 
 
 class TestMainBandSelection:
-    """Tests for main() --band flag behaviour."""
+    """Check diagnose gain's parsed --band selection without hardware."""
 
     def _run_main(self, argv: list[str]) -> MagicMock:
-        """Run main() with mocked capture/PSD and the given argv."""
-        with patch.object(sys, "argv", argv), patch.object(
+        """Parse legacy-style argv and run diagnose gain with mocked capture."""
+        parser = argparse.ArgumentParser()
+        add_arguments(parser)
+        args = parser.parse_args(argv[1:])
+        with patch.object(
             diagnose_pluto_gain, "capture_iq_pluto", return_value=_fake_samples()
         ) as mock_capture, patch.object(
             diagnose_pluto_gain,
             "compute_psd",
             return_value={"psd_db": _flat_psd_with_excursions()},
         ):
-            main()
+            assert run(args) == 0
         return mock_capture
 
     @staticmethod
     def _freqs_called(mock_capture: MagicMock) -> list[float]:
+        """Read selected band frequencies from diagnose gain capture calls."""
         return [call.kwargs["freq_hz"] for call in mock_capture.call_args_list]
 
-    def test_band_flag_ism_sweeps_only_915(self):
-        """--band ism sweeps 915 MHz only, never 1090 MHz."""
+    def test_band_flag_ism_sweeps_only_915(self) -> None:
+        """Select only the ISM band through diagnose gain's --band flag."""
         mock_capture = self._run_main(["prog", "--band", "ism"])
         freqs = self._freqs_called(mock_capture)
 
@@ -166,8 +168,8 @@ class TestMainBandSelection:
         assert 915e6 in freqs
         assert 1090e6 not in freqs
 
-    def test_band_flag_adsb_sweeps_only_1090(self):
-        """--band adsb sweeps 1090 MHz only, never 915 MHz."""
+    def test_band_flag_adsb_sweeps_only_1090(self) -> None:
+        """Select only the ADS-B band through diagnose gain's --band flag."""
         mock_capture = self._run_main(["prog", "--band", "adsb"])
         freqs = self._freqs_called(mock_capture)
 
@@ -175,8 +177,8 @@ class TestMainBandSelection:
         assert 1090e6 in freqs
         assert 915e6 not in freqs
 
-    def test_no_band_flag_sweeps_both(self):
-        """No --band flag sweeps both bands."""
+    def test_no_band_flag_sweeps_both(self) -> None:
+        """Select both original bands when diagnose gain has no --band flag."""
         mock_capture = self._run_main(["prog"])
         freqs = self._freqs_called(mock_capture)
 
