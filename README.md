@@ -199,7 +199,7 @@ All tools are receive-only. No transmission occurs. Jurisdiction: AU/SA — Radi
 
 ### `./mimir tool diagnose fingerprints`
 
-**What it does:** Captures live IQ samples from the HackRF across four frequency bands and prints the raw feature fingerprint for each — peak power, SNR, spectral flatness, bandwidth estimate, and occupied bins. This is the fastest way to confirm the capture and feature extraction pipeline is working end-to-end and to see what Mimir is actually measuring.
+**What it does:** Captures live IQ samples from the HackRF across eight frequency bands and prints the raw feature fingerprint for each — peak power, SNR, spectral flatness, bandwidth estimate, and occupied bins. This is the fastest way to confirm the capture and feature extraction pipeline is working end-to-end and to see what Mimir is actually measuring.
 
 **When to use it:** First thing after a fresh setup, after any changes to `core/pipeline/`, or whenever you want to see what the raw numbers look like for a given frequency.
 
@@ -207,7 +207,7 @@ All tools are receive-only. No transmission occurs. Jurisdiction: AU/SA — Radi
 ./mimir tool diagnose fingerprints
 ```
 
-Output: a table of feature values printed to stdout for each band — FM broadcast (98.9 MHz), ADS-B (1090 MHz), Aviation VHF (127 MHz), and a noise floor reference (433 MHz).
+Output: a table of feature values printed to stdout for each band — FM broadcast (98.9 MHz), Aviation VHF (127 MHz), ACARS (129.125 MHz), APRS (145.175 MHz), AIS (162 MHz, between the 161.975 and 162.025 MHz channels), ISM / LoRa (915 MHz), ADS-B (1090 MHz), and a noise floor reference (433 MHz).
 
 **Note:** Gain values (except noise_floor) are now sourced live from `dashboard.shared_state.BAND_PROFILES` so diagnostic captures use the same gains as the live dashboard. The noise_floor band intentionally uses moderate gain (16/20) for diagnostic visibility and is not sourced from BAND_PROFILES['noise_floor'] (0/0).
 
