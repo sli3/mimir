@@ -601,6 +601,31 @@ class TestAdsbDecoderLocalCpr:
         assert decoder._last_fix == {"FRESH": (0.0, 0.0, 1605.0)}
         assert decoder._last_released_ts == {"FRESH": 1605.0}
 
+    def test_trusted_icaos_pruned_using_frame_time(self) -> None:
+        """Frame time evicts stale trust while retaining entries at the TTL."""
+        decoder = AdsbDecoder()
+        decoder._trusted_icaos = {"STALE": 1000.0, "FRESH": 1001.0}
+        decoder.decode(IDENT_MSG, timestamp=1301.0)
+        assert "STALE" not in decoder._trusted_icaos
+        assert "FRESH" in decoder._trusted_icaos
+
+    def test_external_flushes_cannot_suppress_trusted_icao_pruning(self) -> None:
+        """Repeated five-second harvests cannot keep stale trusted ICAOs."""
+        decoder = AdsbDecoder()
+        decoder._trusted_icaos["STALE"] = 1000.0
+        clock_start = decoder._last_flush_ts
+        with patch("modules.adsb.decoder.time.monotonic") as clock:
+            for elapsed in range(0, 606, 5):
+                ts = 1000.0 + elapsed
+                clock.return_value = clock_start + elapsed
+                # Refresh one aircraft while another falls silent.
+                decoder._trusted_icaos["FRESH"] = ts
+                # Harvest before decode, suppressing its internal flush gate.
+                decoder.flush()
+                decoder.decode(IDENT_MSG, timestamp=ts)
+        assert "STALE" not in decoder._trusted_icaos
+        assert "FRESH" in decoder._trusted_icaos
+
     def test_default_timestamp_is_frame_decode_time(self) -> None:
         """Calls without an explicit timestamp use time.time at decode."""
         decoder = AdsbDecoder()

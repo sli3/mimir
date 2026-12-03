@@ -131,8 +131,9 @@ class AdsbDecoder:
     def decode(self, raw_hex: str, timestamp: float | None = None) -> AdsbMessage | None:
         """Decode a frame, preferring global positions over aircraft-local CPR.
 
-        Position caches are pruned every ``FLUSH_INTERVAL_SEC`` seconds of
-        frame time, independently of internal or external bootstrap flushes.
+        Position caches and the trusted-ICAO cache are pruned every
+        ``FLUSH_INTERVAL_SEC`` seconds of frame time, independently of
+        internal or external bootstrap flushes.
 
         Args:
             raw_hex: 28-character hex string (14 bytes) from the demodulator.
@@ -159,11 +160,11 @@ class AdsbDecoder:
             or ts - self._last_position_prune_ts >= FLUSH_INTERVAL_SEC
         ):
             self._prune_position_state(ts)
+            self._prune_trusted_icaos(ts)
             self._last_position_prune_ts = ts
 
         if should_flush:
             self._pipe.flush()
-            self._prune_trusted_icaos(ts)
             self._last_flush_ts = now
 
         try:
@@ -319,9 +320,9 @@ class AdsbDecoder:
     def _prune_trusted_icaos(self, now_ts: float) -> None:
         """Drop trusted-ICAO entries older than ``TRUSTED_ICAO_TTL_SEC``.
 
-        Called on the same ``FLUSH_INTERVAL_SEC`` cadence as the CPR
-        bootstrap flush, so the cache can't grow unbounded over a
-        long-running session.
+        decode() schedules this every ``FLUSH_INTERVAL_SEC`` seconds of
+        frame time, independently of internal or external bootstrap flushes,
+        so the cache can't grow unbounded over a long-running session.
 
         Args:
             now_ts: Current epoch timestamp to measure staleness against.
