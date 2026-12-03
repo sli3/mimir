@@ -896,9 +896,12 @@ describe('RadarScopePanel', () => {
       const onSelectAircraft = vi.fn()
       const trailsRef = { current: new Map([['ABC123', history(45)]]) }
       render(<RadarScopePanel adsbAircraft={{ ABC123: { ...aircraft.ABC123, track } }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} onSelectAircraft={onSelectAircraft} />)
-      for (const id of ['radar-prediction-box', 'radar-prediction-line', 'radar-prediction-ghosts', 'radar-blip-highlight']) {
+      for (const id of ['radar-prediction-box', 'radar-blip-highlight']) {
         expect(screen.getByTestId(id)).toHaveAttribute('pointer-events', 'none')
       }
+      expect(screen.queryByTestId('radar-prediction-line')).toBeNull()
+      expect(screen.queryByTestId('radar-prediction-ghosts')).toBeNull()
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
       const blip = screen.getByTestId('radar-blip')
       expect(blip.querySelector('polyline')).toHaveAttribute('pointer-events', 'none')
       // Inspect direct children without :scope, which jsdom mishandles on SVG
@@ -997,7 +1000,7 @@ describe('RadarScopePanel', () => {
     it('flips the box side based on the REAL screen direction, not theta sign alone', () => {
       // RENAMED and REWRITTEN 2026-08-09 (live traffic: 7C389F, 7C2EB8).
       // The box's side is now driven by the real (dx, dy) direction —
-      // the same vector driving the line and dots — not by
+      // derived from the live physics projection, not by
       // v.thetaDegPerSec's sign in isolation. The OLD fixtures for this
       // test (bearing=45, deltaR=-0.2) are NOT usable under the new rule:
       // deltaR's contribution to dx was strong enough that BOTH the old
@@ -1103,388 +1106,111 @@ describe('RadarScopePanel', () => {
       // No NaN/Infinity may leak into the serialised SVG markup.
       expect(container.innerHTML).not.toContain('NaN')
       expect(container.innerHTML).not.toContain('Infinity')
-      // TD-59-3: the non-finite vector collapses v to null, so proj is null
-      // and RadarScopePanel's `if (!proj) return box` skips the ghost-dot code.
+      // Invalid history still leaves a safe box without an unanalysed path.
       expect(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]').length).toBe(0)
     })
   })
 
-  describe('selected prediction direction-indicator dots (Phase 59 rework)', () => {
-    // Fixtures reused from the Phase 58 block's pattern. Each test
-    // injects a pre-seeded trailsRef so the IIFE's derivePredictionVector
-    // has >= 2 fixes to work with. The aircraft record's bearing_deg /
-    // range_nm is the projection ORIGIN (ac.bearing_deg, ac.range_nm),
-    // which is independent of the trail's newest fix — the indicator
-    // starts from the aircraft's real current position.
-    //
-    // GHOST_LINE_LENGTH_PX and RING_CLEARANCE_PX mirror the component
-    // constants. Increased from 0.15 to 0.22 and the ring-clearance
-    // offset added on 2026-08-08 after live traffic (7C6DB4) showed
-    // dot1 landing inside the blip's own selection ring (r=6) with no
-    // offset — the indicator now starts 8px out from `here`, clear of
-    // the ring, before the fixed-length vector is applied.
-    const GHOST_LINE_LENGTH_PX = SCOPE_MAX_R * 0.22
-    const RING_CLEARANCE_PX = 8
-
-    it('points north-east along the aircraft track near the receiver', () => {
-      // Screenshot regression: a rapid bearing change near the receiver
-      // sends the polar fallback downwards, despite a north-east track.
-      const ac = {
-        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
-        track: 50, groundspeed: 158, timestamp: '1970-01-01T00:00:11.000Z',
-      }
-      const trail = [
-        { bearing_deg: 302, range_nm: 1.5, ts: 1000 },
-        { bearing_deg: 322, range_nm: 1.3, ts: 11000 },
-      ]
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />)
-      const line = screen.getByTestId('radar-prediction-line').querySelector('line')
-      const dx = Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))
-      const dy = Number(line.getAttribute('y2')) - Number(line.getAttribute('y1'))
-      expect(dx).toBeGreaterThan(0)
-      expect(dy).toBeLessThan(0)
-      // SVG y grows downwards; the screen direction is sin(track), -cos(track).
-      const length = Math.hypot(dx, dy)
-      expect(dx / length).toBeCloseTo(Math.sin(50 * Math.PI / 180), 2)
-      expect(dy / length).toBeCloseTo(-Math.cos(50 * Math.PI / 180), 2)
-      const dots = screen.getAllByTestId('radar-prediction-ghost-dot')
-      expect(dots).toHaveLength(3)
-      expect(Number(dots[2].getAttribute('cx'))).toBeGreaterThan(Number(dots[0].getAttribute('cx')))
-      expect(Number(dots[2].getAttribute('cy'))).toBeLessThan(Number(dots[0].getAttribute('cy')))
-      expect(line).toHaveAttribute('x2', dots[2].getAttribute('cx'))
-      expect(line).toHaveAttribute('y2', dots[2].getAttribute('cy'))
-      // The box goes opposite the indicator, while rates remain trail-derived.
-      const box = screen.getByTestId('radar-prediction-box')
-      expect(box.querySelector('text')).toHaveAttribute('text-anchor', 'end')
-      expect(box).toHaveTextContent('θ +2.0°/s')
-      expect(box).toHaveTextContent('Δr -0.02nm/s')
-    })
-
-    it('keeps the two-fix gate even when track and groundspeed are available', () => {
-      const ac = {
-        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
-        track: 50, groundspeed: 158, timestamp: '1970-01-01T00:00:01.000Z',
-      }
-      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" />)
-      expect(screen.queryByTestId('radar-prediction-line')).toBeNull()
-      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
-      expect(screen.getByTestId('radar-prediction-box')).toHaveTextContent('ABC123')
-    })
-
-    it('shows trail rates but no directional dots for zero groundspeed', () => {
-      const ac = {
-        icao: 'ABC123', bearing_deg: 322, range_nm: 1.3,
-        track: 50, groundspeed: 0, timestamp: '1970-01-01T00:00:11.000Z',
-      }
-      const trailsRef = { current: new Map([['ABC123', [
-        { bearing_deg: 302, range_nm: 1.5, ts: 1000 },
-        { bearing_deg: 322, range_nm: 1.3, ts: 11000 },
-      ]]]) }
-      render(<RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />)
-      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
-      expect(screen.getByTestId('radar-prediction-box')).toHaveTextContent('θ +2.0°/s')
-      const line = screen.getByTestId('radar-prediction-line').querySelector('line')
-      expect(line.getAttribute('x2')).toBe(line.getAttribute('x1'))
-      expect(line.getAttribute('y2')).toBe(line.getAttribute('y1'))
-    })
-
-    // Compute the expected dot coordinates exactly as the component does:
-    // unit vector of (there - here), start point offset RING_CLEARANCE_PX
-    // out from `here` along that direction, then scaled to
-    // GHOST_LINE_LENGTH_PX from that start, with dots at 1/3, 2/3 and
-    // full length along it.
-    const expectedDots = (ac, v) => {
-      const here = projectToScope(ac.bearing_deg, ac.range_nm, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      const proj = projectPosition(ac.bearing_deg, ac.range_nm, v.thetaDegPerSec, v.deltaRNmPerSec, 45)
-      const there = projectToScope(proj.bearing_deg, Math.min(proj.range_nm, 40), 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      const dx = there.x - here.x
-      const dy = there.y - here.y
-      const trueLength = Math.sqrt(dx * dx + dy * dy)
-      const ux = dx / trueLength
-      const uy = dy / trueLength
-      const startX = here.x + ux * RING_CLEARANCE_PX
-      const startY = here.y + uy * RING_CLEARANCE_PX
-      const fixedDx = ux * GHOST_LINE_LENGTH_PX
-      const fixedDy = uy * GHOST_LINE_LENGTH_PX
-      return {
-        here,
-        there,
-        start: { x: r2(startX), y: r2(startY) },
-        dot1: { x: r2(startX + fixedDx * (1 / 3)), y: r2(startY + fixedDy * (1 / 3)) },
-        dot2: { x: r2(startX + fixedDx * (2 / 3)), y: r2(startY + fixedDy * (2 / 3)) },
-        dot3: { x: r2(startX + fixedDx), y: r2(startY + fixedDy) },
-      }
+  describe('analysed prediction path', () => {
+    const ac = { icao: 'ABC123', bearing_deg: 0, range_nm: 10, track: 50, groundspeed: 158, timestamp: '1970-01-01T00:00:11.000Z' }
+    const prediction = {
+      icao: 'ABC123', confidence: 'high',
+      origin: { bearing_deg: 45, range_nm: 12 },
+      projected: { bearing_deg: 90, range_nm: 20 },
+      receivedAt: 11000,
     }
-
-    it('renders three dots at evenly-spaced positions along a fixed-length vector from here', () => {
-      // Aircraft at bearing 0, range 10. Trail produces theta=1.0 deg/s,
-      // deltaR=0 nm/s (10 deg bearing change over 10 s, range unchanged).
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 10, range_nm: 10, ts: 11000 },
-      ]
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      const v = derivePredictionVector(trail)
-      expect(v.thetaDegPerSec).toBeCloseTo(1.0, 10)
-      expect(v.deltaRNmPerSec).toBeCloseTo(0, 10)
-      const exp = expectedDots(ac, v)
-      const dots = container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"][data-position]')
-      expect(dots.length).toBe(3)
-      for (const [position, expected] of [['1', exp.dot1], ['2', exp.dot2], ['3', exp.dot3]]) {
-        const dot = container.querySelector(`[data-testid="radar-prediction-ghost-dot"][data-position="${position}"]`)
-        expect(dot).not.toBeNull()
-        expect(Number(dot.getAttribute('cx'))).toBeCloseTo(expected.x, 2)
-        expect(Number(dot.getAttribute('cy'))).toBeCloseTo(expected.y, 2)
-      }
+    /** Mount the analysed path without requiring current motion history. */
+    const pathProps = (llmPrediction = prediction) => ({
+      adsbAircraft: { ABC123: ac }, focusedFreq: TUNED_FREQ,
+      selectedIcao: 'ABC123', llmPrediction,
     })
 
-    it('holds the total on-screen indicator length constant regardless of the true-vector length', () => {
-      // Core regression guard for the normalisation. Two clearly different
-      // rate fixtures must produce the SAME here->dot3 distance
-      // (RING_CLEARANCE_PX + GHOST_LINE_LENGTH_PX — the ring-clearance
-      // offset plus the fixed-length vector from that offset start point),
-      // not the underlying true displacement.
-      //
-      // Slow case (original RXA4846-style): theta +0.6 deg/s,
-      // deltaR +0.03 nm/s over 10 s of trail.
-      // Hard-turn case: theta +3.1 deg/s, deltaR 0 nm/s over 10 s of trail.
-      // r2() rounding contributes at most ~0.015 px of error, so precision 1
-      // (tolerance 0.05) is used for the distance assertions.
-      const fixtures = [
-        [
-          { bearing_deg: 0, range_nm: 10, ts: 1000 },
-          { bearing_deg: 6, range_nm: 10.3, ts: 11000 },
-        ],
-        [
-          { bearing_deg: 0, range_nm: 10, ts: 1000 },
-          { bearing_deg: 31, range_nm: 10, ts: 11000 },
-        ],
-      ]
-      for (const trail of fixtures) {
-        const v = derivePredictionVector(trail)
-        expect(v).not.toBeNull()
-        const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-        const trailsRef = { current: new Map([['ABC123', trail]]) }
-        const { container, unmount } = render(
-          <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-        )
-        const here = projectToScope(ac.bearing_deg, ac.range_nm, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-        const dot3 = container.querySelector('[data-testid="radar-prediction-ghost-dot"][data-position="3"]')
-        expect(dot3).not.toBeNull()
-        const dist = Math.hypot(
-          Number(dot3.getAttribute('cx')) - here.x,
-          Number(dot3.getAttribute('cy')) - here.y,
-        )
-        expect(dist).toBeCloseTo(RING_CLEARANCE_PX + GHOST_LINE_LENGTH_PX, 1)
-        unmount()
-      }
+    it.each([['high', 'var(--ok)'], ['medium', 'var(--warn)']])('renders a %s dash-dot path anchored to its analysed endpoints', (confidence, colour) => {
+      const props = pathProps({ ...prediction, confidence })
+      const { rerender } = render(<RadarScopePanel {...props} />)
+      const group = screen.getByTestId('radar-llm-prediction')
+      expect(group).toHaveAttribute('data-icao', 'ABC123')
+      expect(group).toHaveAttribute('data-confidence', confidence)
+      expect(group).toHaveAttribute('pointer-events', 'none')
+      expect(group).toHaveAttribute('opacity', '0.85')
+      const line = screen.getByTestId('radar-llm-prediction-line')
+      expect(line).toHaveAttribute('stroke', colour)
+      expect(line).toHaveAttribute('stroke-dasharray', '10 4 1 4')
+      expect(line).toHaveAttribute('stroke-linecap', 'round')
+      const start = projectToScope(45, 12, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      const end = projectToScope(90, 20, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      expect(line).toHaveAttribute('x1', String(r2(start.x)))
+      expect(line).toHaveAttribute('y1', String(r2(start.y)))
+      expect(line).toHaveAttribute('x2', String(r2(end.x)))
+      expect(line).toHaveAttribute('y2', String(r2(end.y)))
+      const dot = screen.getByTestId('radar-llm-prediction-end')
+      expect(dot).toHaveAttribute('cx', String(r2(end.x)))
+      expect(dot).toHaveAttribute('cy', String(r2(end.y)))
+      expect(dot).toHaveAttribute('fill', colour)
+      // A new live position must leave both click-time endpoints fixed.
+      rerender(<RadarScopePanel {...props} adsbAircraft={{ ABC123: { ...ac, bearing_deg: 60, range_nm: 15 } }} />)
+      expect(screen.getByTestId('radar-llm-prediction-line')).toHaveAttribute('x1', String(r2(start.x)))
+      expect(screen.getByTestId('radar-llm-prediction-line')).toHaveAttribute('y1', String(r2(start.y)))
+      expect(screen.getByTestId('radar-llm-prediction-line')).toHaveAttribute('x2', String(r2(end.x)))
+      expect(screen.getByTestId('radar-llm-prediction-line')).toHaveAttribute('y2', String(r2(end.y)))
+      expect(screen.queryByTestId('radar-prediction-ghosts')).toBeNull()
+      expect(screen.queryByTestId('radar-prediction-line')).toBeNull()
     })
 
-    it('renders no dots and no NaN/Infinity attributes for a degenerate near-zero displacement', () => {
-      // A tiny but non-zero rate vector: theta=0.0001 deg/s,
-      // deltaR=0.00001 nm/s. derivePredictionVector returns a non-null
-      // vector, but the 45s on-screen displacement is ~0.003 px, below
-      // the 0.01 px degenerate threshold. The line + box still render
-      // (the box's θ/Δr readouts correctly indicate no meaningful
-      // motion); the ghost-dot group must NOT render, and no NaN or
-      // Infinity may leak into the SVG.
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 0.001, range_nm: 10.0001, ts: 11000 },
-      ]
-      const v = derivePredictionVector(trail)
-      expect(v).not.toBeNull()
-      expect(v.thetaDegPerSec).not.toBe(0)
-      expect(v.deltaRNmPerSec).not.toBe(0)
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      expect(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]').length).toBe(0)
-      expect(container.querySelector('[data-testid="radar-prediction-ghosts"]')).toBeNull()
-      // The box still renders with the (tiny) θ/Δr readouts.
-      expect(container.querySelector('[data-testid="radar-prediction-box"]')).not.toBeNull()
+    it('clamps both analysed ranges to the displayed outer ring', () => {
+      render(<RadarScopePanel {...pathProps({ ...prediction,
+        origin: { bearing_deg: 45, range_nm: 80 },
+        projected: { bearing_deg: 90, range_nm: 120 },
+      })} />)
+      const start = projectToScope(45, 40, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      const end = projectToScope(90, 40, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+      const line = screen.getByTestId('radar-llm-prediction-line')
+      expect(line).toHaveAttribute('x1', String(r2(start.x)))
+      expect(line).toHaveAttribute('y1', String(r2(start.y)))
+      expect(line).toHaveAttribute('x2', String(r2(end.x)))
+      expect(line).toHaveAttribute('y2', String(r2(end.y)))
+    })
+
+    it.each(['low', 'absolute', '', null, undefined])('rejects confidence %s', (confidence) => {
+      render(<RadarScopePanel {...pathProps({ ...prediction, confidence })} />)
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+    })
+
+    it.each([
+      { icao: 'DEF456' },
+      { origin: null },
+      { projected: null },
+      { origin: { bearing_deg: NaN, range_nm: 12 } },
+      { origin: { bearing_deg: 45, range_nm: Infinity } },
+      { projected: { bearing_deg: Infinity, range_nm: 20 } },
+      { projected: { bearing_deg: 90, range_nm: '20' } },
+    ])('rejects mismatched or non-finite analysis %j', (invalid) => {
+      const { container } = render(<RadarScopePanel {...pathProps({ ...prediction, ...invalid })} />)
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
       expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
     })
 
-    it('does not render ghost dots for a non-selected aircraft', () => {
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 10, range_nm: 10, ts: 11000 },
-      ]
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="DEF456" trailsRef={trailsRef} />
-      )
-      expect(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]').length).toBe(0)
-      expect(container.querySelector('[data-testid="radar-prediction-ghosts"]')).toBeNull()
+    it('renders no path when its aircraft is not selected', () => {
+      render(<RadarScopePanel {...pathProps()} selectedIcao={null} />)
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
     })
 
-    it('does not render ghost dots when the vector is unavailable (< 2 fixes)', () => {
-      // With only one trail fix, derivePredictionVector returns null, v
-      // is null, proj is null, and the !proj guard returns the box
-      // before reaching the ghost-dot block. No dots should render.
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:01.000Z' }
-      const trailsRef = { current: new Map([['ABC123', [{ bearing_deg: 0, range_nm: 10, ts: 1000 }]]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      expect(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]').length).toBe(0)
-      expect(container.querySelector('[data-testid="radar-prediction-ghosts"]')).toBeNull()
-    })
-
-    it('keeps the dashed line endpoint identical to dot3 (shared fixed-length endpoint), starting past the selection ring', () => {
-      // Regression guard, covering TWO fixes in sequence:
-      // 1. (2026-08-08, live traffic: 7C7772/VOZ1393) The line and dots
-      //    must always share the SAME endpoint. Previously the line ran
-      //    from `here` to the true-to-scale `there`, while the dots ran
-      //    along a normalised fixed-length vector — two different
-      //    endpoints that only coincided by chance.
-      // 2. (2026-08-08, live traffic: 7C6DB4) The indicator's START point
-      //    must clear the blip's own selection ring (r=6), not begin at
-      //    `here` directly — otherwise dot1 visually overlaps the ring.
-      //    The line's x1/y1 is therefore RING_CLEARANCE_PX out from
-      //    `here`, not `here` itself.
-      //
-      // `there` (the true-to-scale clamped 45s projection) is still used
-      // internally to derive the DIRECTION (dx, dy) — it is not the
-      // line's rendered start or end point in the non-degenerate case.
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
+    it.each([null, 0, 0.0001])('keeps safe readouts without unanalysed dots for range rate %s', (rate) => {
+      // Cover gathering, stationary and tiny-displacement histories without
+      // restoring the old automatic direction indicator.
+      const trail = rate === null ? [] : [
         { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 10, range_nm: 10, ts: 11000 },
+        { bearing_deg: 0, range_nm: 10 + rate * 10, ts: 11000 },
       ]
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      const v = derivePredictionVector(trail)
-      const exp = expectedDots(ac, v)
-      const line = container.querySelector('[data-testid="radar-prediction-line"] line')
-      expect(line).not.toBeNull()
-      // Line starts at the ring-cleared start point, NOT `here` directly.
-      expect(Number(line.getAttribute('x1'))).toBeCloseTo(exp.start.x, 2)
-      expect(Number(line.getAttribute('y1'))).toBeCloseTo(exp.start.y, 2)
-      // Line ends at dot3's exact coordinate — the core alignment guard.
-      expect(Number(line.getAttribute('x2'))).toBeCloseTo(exp.dot3.x, 2)
-      expect(Number(line.getAttribute('y2'))).toBeCloseTo(exp.dot3.y, 2)
-      const dot3 = container.querySelector('[data-testid="radar-prediction-ghost-dot"][data-position="3"]')
-      expect(dot3).not.toBeNull()
-      expect(Number(line.getAttribute('x2'))).toBeCloseTo(Number(dot3.getAttribute('cx')), 2)
-      expect(Number(line.getAttribute('y2'))).toBeCloseTo(Number(dot3.getAttribute('cy')), 2)
-      expect(container.querySelector('[data-testid="radar-prediction-box"]')).not.toBeNull()
-    })
-
-    /** Guard the dashed line's direction when an opening projection exceeds range. */
-    it('directs the dashed line towards the clamped projection', () => {
-      // thetaDegPerSec is the BEARING rate (deg/s) and deltaRNmPerSec is
-      // the RANGE rate (nm/s); backend delta_r_deg_per_sec is a bearing
-      // rate, so do not confuse them.
-      const maxRangeNm = 40
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 10, range_nm: 30, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 10, range_nm: 30, ts: 11000 },
-      ]
-      expect(isValidContact(ac, maxRangeNm)).toBe(true)
-      const v = derivePredictionVector(trail)
-      expect(v).not.toBeNull()
-      const proj = projectPosition(ac.bearing_deg, ac.range_nm, v.thetaDegPerSec, v.deltaRNmPerSec, 45)
-      expect(proj.range_nm).toBeGreaterThan(2 * maxRangeNm)
-      const here = projectToScope(ac.bearing_deg, ac.range_nm, maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      const there = projectToScope(proj.bearing_deg, Math.min(proj.range_nm, maxRangeNm), maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      // projectToScope clamps internally too. Expand its range and pixel
-      // radius together to preserve pixels per nm beyond the visible ring.
-      const unclampedThere = projectToScope(
-        proj.bearing_deg, proj.range_nm, proj.range_nm,
-        SCOPE_CX, SCOPE_CY, SCOPE_MAX_R * proj.range_nm / maxRangeNm,
-      )
-      /** Normalise a non-zero screen displacement to a unit direction. */
-      const unitDirection = (dx, dy) => {
-        const length = Math.hypot(dx, dy)
-        expect(length).toBeGreaterThan(0)
-        return { x: dx / length, y: dy / length }
-      }
-      /** Measure the angle between unit directions, allowing floating point drift. */
-      const angleDegrees = (a, b) => (
-        Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y))) * 180 / Math.PI
-      )
-      const clampedDirection = unitDirection(there.x - here.x, there.y - here.y)
-      const unclampedDirection = unitDirection(unclampedThere.x - here.x, unclampedThere.y - here.y)
-      expect(angleDegrees(clampedDirection, unclampedDirection)).toBeGreaterThan(5)
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} maxRangeNm={maxRangeNm} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      const line = container.querySelector('[data-testid="radar-prediction-line"] line')
-      expect(line).not.toBeNull()
-      const renderedDirection = unitDirection(
-        Number(line.getAttribute('x2')) - Number(line.getAttribute('x1')),
-        Number(line.getAttribute('y2')) - Number(line.getAttribute('y1')),
-      )
-      // SVG coordinates round to two decimals, so allow a small angular error.
-      expect(angleDegrees(renderedDirection, clampedDirection)).toBeLessThan(0.1)
-      expect(angleDegrees(renderedDirection, unclampedDirection)).toBeGreaterThan(5)
-    })
-
-    it('falls back to `here` -> true-to-scale `there` for the line in the degenerate case', () => {
-      // Companion to the degenerate-dots test above: when the on-screen
-      // displacement is too small to normalise (< 0.01 px), no dots
-      // render, and the line falls back to `here` -> the clamped 45 s
-      // `there` position, WITHOUT the ring-clearance
-      // offset — there is no direction to offset along in this case.
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 0.001, range_nm: 10.0001, ts: 11000 },
-      ]
-      const v = derivePredictionVector(trail)
-      expect(v).not.toBeNull()
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      const here = projectToScope(ac.bearing_deg, ac.range_nm, 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      const proj = projectPosition(ac.bearing_deg, ac.range_nm, v.thetaDegPerSec, v.deltaRNmPerSec, 45)
-      const there = projectToScope(proj.bearing_deg, Math.min(proj.range_nm, 40), 40, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
-      const line = container.querySelector('[data-testid="radar-prediction-line"] line')
-      expect(line).not.toBeNull()
-      expect(Number(line.getAttribute('x1'))).toBeCloseTo(r2(here.x), 1)
-      expect(Number(line.getAttribute('y1'))).toBeCloseTo(r2(here.y), 1)
-      expect(Number(line.getAttribute('x2'))).toBeCloseTo(r2(there.x), 1)
-      expect(Number(line.getAttribute('y2'))).toBeCloseTo(r2(there.y), 1)
-      expect(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]').length).toBe(0)
-    })
-
-    it('sizes and opacities dot1 smaller and dimmer than dot3, in document order', () => {
-      // The visual ramp (nearest dim/small -> furthest bright/large) is
-      // still load-bearing for the direction cue. Assert the three dots
-      // appear in document order 1 -> 2 -> 3 with monotonically
-      // increasing r and opacity.
-      const ac = { icao: 'ABC123', callsign: 'VOZ123', bearing_deg: 0, range_nm: 10, timestamp: '1970-01-01T00:00:11.000Z' }
-      const trail = [
-        { bearing_deg: 0, range_nm: 10, ts: 1000 },
-        { bearing_deg: 10, range_nm: 10, ts: 11000 },
-      ]
-      const trailsRef = { current: new Map([['ABC123', trail]]) }
-      const { container } = render(
-        <RadarScopePanel adsbAircraft={{ ABC123: ac }} focusedFreq={TUNED_FREQ} selectedIcao="ABC123" trailsRef={trailsRef} />
-      )
-      const dots = Array.from(container.querySelectorAll('[data-testid="radar-prediction-ghost-dot"]'))
-      expect(dots.map((d) => d.getAttribute('data-position'))).toEqual(['1', '2', '3'])
-      const radii = dots.map((d) => Number(d.getAttribute('r')))
-      const opacities = dots.map((d) => Number(d.getAttribute('opacity')))
-      expect(radii[0]).toBeLessThan(radii[1])
-      expect(radii[1]).toBeLessThan(radii[2])
-      expect(opacities[0]).toBeLessThan(opacities[1])
-      expect(opacities[1]).toBeLessThan(opacities[2])
+      const { container } = render(<RadarScopePanel {...pathProps(null)}
+        trailsRef={{ current: new Map([['ABC123', trail]]) }} />)
+      expect(screen.getByTestId('radar-prediction-box')).toBeInTheDocument()
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+      expect(screen.queryByTestId('radar-prediction-line')).toBeNull()
+      expect(screen.queryByTestId('radar-prediction-ghosts')).toBeNull()
+      expect(screen.queryAllByTestId('radar-prediction-ghost-dot')).toHaveLength(0)
+      expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
     })
   })
 })

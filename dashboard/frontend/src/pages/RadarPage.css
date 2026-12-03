@@ -357,6 +357,14 @@
   to { transform: translateX(120px); opacity: .2; }
 }
 
+/* An analysed path fades in once, with its click-time endpoints fixed. */
+.radar-shell .radar-llm-prediction { animation: radar-llm-prediction-in .25s ease-out; }
+
+@keyframes radar-llm-prediction-in {
+  from { opacity: 0; }
+  to { opacity: .85; }
+}
+
 /* A new position remounts this ring for a single expanding, fading ping. */
 .radar-shell .radar-blip-ping {
   transform-box: fill-box;
@@ -371,6 +379,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .radar-shell .prediction-glyph-pulse { animation: none; }
+  .radar-shell .radar-llm-prediction { animation: none; }
   .radar-shell .radar-blip-ping { animation: none; display: none; }
 }
 

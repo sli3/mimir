@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSocket } from '../hooks/useSocket.js'
 import HeaderBar from '../components/HeaderBar.jsx'
 import RadarScopePanel, { TRAIL_MAX_POINTS } from '../components/RadarScopePanel.jsx'
@@ -15,8 +15,9 @@ const MAX_RANGE_NM = 40
 
 /**
  * Render the glass cockpit radar page with scope, contact and prediction cards.
- * Owns selection and shared trail history. Both stat tiles use the scope's
- * frequency gate; contact filtering stays shared through isValidContact().
+ * Owns selection, shared trail history and expiring LLM-approved paths.
+ * Both stat tiles use the scope's frequency gate; contact filtering stays
+ * shared through isValidContact().
  * Card metadata reads the actual trail limit and prediction horizon.
  * Passive receive display only.
  */
@@ -30,13 +31,39 @@ export default function RadarPage() {
   // card always refer to the same aircraft.
   const [selectedIcao, setSelectedIcao] = useState(null)
 
-  // Phase 54: deselect toggle lives here at the state-owner level, not
-  // inside either child panel. Clicking an already-selected row (list or
-  // scope blip) clears the selection; both children receive this same
-  // callback so the behaviour is consistent.
+  const selectedIcaoRef = useRef(selectedIcao)
+  const [llmPrediction, setLlmPrediction] = useState(null)
+
+  // Keep the live selection available to the stable result callback.
+  useEffect(() => {
+    selectedIcaoRef.current = selectedIcao
+  }, [selectedIcao])
+
+  // A selection toggle invalidates the analysed path immediately, including
+  // responses that resolve before the selection's next effect has run.
   const handleSelectAircraft = (icao) => {
-    setSelectedIcao((prev) => (prev === icao ? null : icao))
+    const nextIcao = selectedIcaoRef.current === icao ? null : icao
+    selectedIcaoRef.current = nextIcao
+    setSelectedIcao(nextIcao)
+    setLlmPrediction(null)
   }
+
+  /** Accept only medium/high analysis for the live selection. */
+  const handleLlmResult = useCallback((result) => {
+    setLlmPrediction(result
+      && result.icao === selectedIcaoRef.current
+      && ['high', 'medium'].includes(result.confidence) ? result : null)
+  }, [])
+
+  // Analysis retains its own 45 s horizon if the reasoning panel unmounts
+  // when history drops back to gathering. Renders do not restart that horizon.
+  useEffect(() => {
+    if (!llmPrediction) return undefined
+    const remainingMs = Math.max(0, PREDICTION_HORIZON_SEC * 1000
+      - (Date.now() - llmPrediction.receivedAt))
+    const timer = setTimeout(() => setLlmPrediction(null), remainingMs)
+    return () => clearTimeout(timer)
+  }, [llmPrediction])
 
   // Phase 52: trailsRef lifted out of RadarScopePanel so the new
   // PathPredictionPanel can read the same history. Single writer
@@ -98,6 +125,7 @@ export default function RadarPage() {
             selectedIcao={selectedIcao}
             onSelectAircraft={handleSelectAircraft}
             trailsRef={trailsRef}
+            llmPrediction={llmPrediction}
           />
         </section>
         <AircraftDetailPanel
@@ -117,6 +145,7 @@ export default function RadarPage() {
           selectedIcao={selectedIcao}
           trailsRef={trailsRef}
           maxRangeNm={MAX_RANGE_NM}
+          onLlmResult={handleLlmResult}
         />
       </section>
     </div>

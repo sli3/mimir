@@ -75,14 +75,16 @@ function formatContactAltitude(altitudeFt) {
  * Selected box sides persist through small direction changes and missing
  * vectors until deselection or removal. Decorations ignore pointer events
  * so only contact markers and plain labels activate pointer selection.
- * Prediction direction uses aircraft track/groundspeed when available,
- * falling back to polar trail rates. The θ/Δr readouts always use trail rates.
+ * Box placement uses aircraft track/groundspeed with polar trail rates as
+ * fallback. The θ/Δr readouts always use trail rates. Only medium/high LLM
+ * analysis draws a path, anchored to its click-time origin and projection.
  *
  * @param {Object} adsbAircraft - Map of ICAO address -> aircraft state
  * @param {number|null} focusedFreq - Currently tuned frequency in Hz
  * @param {number} maxRangeNm - Maximum displayed range, in nautical miles
  * @param {string|null} selectedIcao - ICAO of the currently selected
  *   aircraft; its blip gets an amber highlight ring (Phase 51)
+ * @param {Object|null} llmPrediction - Guarded analysis with click-time endpoints
  * @param {Function} [onSelectAircraft] - Called with the icao string
  *   when a blip is clicked or activated with Enter or Space
  */
@@ -91,6 +93,7 @@ export default function RadarScopePanel({
   focusedFreq,
   maxRangeNm = 40,
   selectedIcao = null,
+  llmPrediction = null,
   onSelectAircraft,
   trailsRef: trailsRefProp = null,   // Optional shared history owned by RadarPage.
 }) {
@@ -395,15 +398,8 @@ export default function RadarScopePanel({
                       ))}
                     </>
                   )}
-                  {/* Projected ghost line for the selected aircraft only.
-                      Uses aircraft track/groundspeed where available, otherwise
-                      polar rates derived from oldest/newest trail points,
-                      fading toward the projected end. No prediction renders if <2 trail
-                      points exist yet (normal startup state, not an error). Rendered
-                      before the main blip so the cyan blip and amber selection ring
-                      still visually sit on top (consistent with existing z-order).
-                      Prediction decorations ignore pointer events so clicking them
-                      cannot bubble a selection toggle through the contact group. */}
+                  {/* Selected rates box and optional analysed path sit below the
+                      blip and highlight. Decorations ignore pointer selection. */}
                   {ac.icao === selectedIcao && (() => {
                     const history = trailsRef.current.get(ac.icao)
                     // ADV-02 (Phase 58-FIX): a trail can yield a truthy
@@ -424,27 +420,14 @@ export default function RadarScopePanel({
                       ? predictPosition(ac, v, PREDICTION_HORIZON_SEC)
                       : null
                     const label = ac.callsign || ac.icao
-                    // Real direction vector, computed EARLY (moved up from
-                    // its previous position after the box) because the box's
-                    // side-placement now depends on it. `there` and `proj`
-                    // are still needed for the dashed line's direction too —
-                    // this is the SAME computation, just no longer
-                    // duplicated or deferred.
-                    //
-                    // Clamp the projected range to the outer ring: an aircraft
-                    // projecting beyond maxRangeNm still shows an indicator
-                    // directed towards the ring edge. A fast-departing
-                    // aircraft hitting the ring is genuinely informative, not
-                    // noise (Phase 52 follow-up — originally this branch
-                    // silently hid the line past maxRangeNm; the bearing is
-                    // unaffected by the clamp, only the range component).
+                    // The live physics projection only chooses the box side;
+                    // it does not draw a path before LLM analysis completes.
                     const clampedRangeNm = proj ? Math.min(proj.range_nm, maxRangeNm) : null
                     const here = projectToScope(ac.bearing_deg, ac.range_nm, maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
                     const there = proj
                       ? projectToScope(proj.bearing_deg, clampedRangeNm, maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
                       : null
                     const dx = there ? there.x - here.x : 0
-                    const dy = there ? there.y - here.y : 0
                     // Place the box opposite the real horizontal screen direction,
                     // using track/groundspeed or the polar fallback. Remember its side
                     // through small sign changes near vertical motion; switch only
@@ -529,137 +512,52 @@ export default function RadarScopePanel({
                         )}
                       </g>
                     )
-                    if (!proj) return box
-                    // Direction indicator: a fixed-length on-screen line from a point
-                    // offset 8 px from `here` (the blip centre) toward the same true
-                    // projected direction (`here` -> `there`), from track/groundspeed
-                    // when available or polar trail rates otherwise,
-                    // with three evenly-spaced marker dots along it. The start offset keeps
-                    // the near end of the line and dot1 clear of the blip's own selection
-                    // ring (r=6). This is NOT a to-scale forecast of where the aircraft
-                    // will physically be at any time horizon — it is a supplementary
-                    // visual cue only, normalised to a constant on-screen length so
-                    // the direction reads at a glance regardless of the true rate's
-                    // magnitude. The dashed line shares the same start/end points as the
-                    // dots (both end at dot3). The true 45 s clamped position (`there`)
-                    // sets only the indicator's direction and is the line's end point
-                    // only in the degenerate case described below; nothing draws a
-                    // marker at it. The vector box shows the callsign or ICAO plus
-                    // θ (bearing rate, °/s) and Δr (range rate, nm/s), not a position.
-                    //
-                    // Multiplier 0.22 (increased from the original 0.15 spec
-                    // default): live-verified 2026-08-08 against real
-                    // traffic (7C6DB4) that 0.15 with no ring offset put
-                    // dot1 landing inside the blip's own selection ring
-                    // (r=6, see radar-blip-highlight above), visually
-                    // merging the near end of the indicator with the ring
-                    // rather than reading as a separate directional cue.
-                    // 33px on a 150px scope radius gives clearer separation
-                    // between dot1/dot2/dot3 while still staying clear of
-                    // the vector box (>= 10 px to the side of the blip), now
-                    // that the box itself is placed using the real direction.
-                    const trueLength = Math.sqrt(dx * dx + dy * dy)
-                    const GHOST_LINE_LENGTH_PX = SCOPE_MAX_R * 0.22
-                    // RING_CLEARANCE_PX: the indicator's start point is offset
-                    // outward from `here` (the blip centre) by this distance,
-                    // along the same direction, so the near end of the line
-                    // and dot1 sit clear of the blip's own selection ring
-                    // instead of overlapping it. 8px covers the ring's larger
-                    // radius (6px, close-range case) plus a small margin so
-                    // the line's dash pattern and dot1's own radius (1.8px)
-                    // don't touch the ring either.
-                    const RING_CLEARANCE_PX = 8
-                    // Degenerate guard: a non-null vector can still produce a
-                    // sub-pixel on-screen displacement (stationary/slow track or
-                    // tiny fallback theta/deltaR). In that case render the line
-                    // and box without dots, avoiding division by zero. The
-                    // box's θ/Δr readouts remain trail-derived and may disagree
-                    // with a stationary track projection. In the
-                    // degenerate case the line falls back to `here` -> `there`
-                    // (the clamped 45 s projection). The box shows the θ
-                    // bearing and Δr range rates, not this projected point.
-                    const indicator = trueLength >= 0.01 ? (() => {
-                      const ux = dx / trueLength
-                      const uy = dy / trueLength
-                      // Indicator start: `here` pushed out past the selection
-                      // ring, along the same projected direction, so
-                      // the near end of the line and dot1 sit clear of the
-                      // ring instead of overlapping it.
-                      const startX = here.x + ux * RING_CLEARANCE_PX
-                      const startY = here.y + uy * RING_CLEARANCE_PX
-                      const fixedDx = ux * GHOST_LINE_LENGTH_PX
-                      const fixedDy = uy * GHOST_LINE_LENGTH_PX
-                      return {
-                        start: { x: startX, y: startY },
-                        dot1: { x: startX + fixedDx * (1 / 3), y: startY + fixedDy * (1 / 3) },
-                        dot2: { x: startX + fixedDx * (2 / 3), y: startY + fixedDy * (2 / 3) },
-                        dot3: { x: startX + fixedDx, y: startY + fixedDy },
-                      }
-                    })() : null
-                    // Line endpoint: when the indicator renders
-                    // (non-degenerate), the dashed line runs from the SAME
-                    // ring-cleared start point to the SAME dot3 endpoint as
-                    // the ghost dots — never a separate/different endpoint.
-                    // Fixed 2026-08-08 (live traffic: 7C7772) after the line
-                    // and dots previously used two different endpoints and
-                    // visibly diverged. In the degenerate case (no
-                    // indicator), the line falls back to `here` -> `there`,
-                    // independently of the box's trail-derived θ/Δr readout.
-                    const lineStart = indicator ? indicator.start : here
-                    const lineEnd = indicator ? indicator.dot3 : there
-                    const ghosts = indicator ? (
-                      // Ghost dots render AFTER the line so they are not
-                      // occluded by the dashed stroke. Size and opacity
-                      // increase along the direction of travel (nearest
-                      // dim/small, furthest bright/large). Colour matches
-                      // the line (--warn). Every coordinate passes
-                      // through r2() so no NaN or float noise can reach an
-                      // SVG attribute.
-                      <g data-testid="radar-prediction-ghosts" data-icao={ac.icao} pointerEvents="none">
-                        <circle
-                          data-testid="radar-prediction-ghost-dot"
-                          data-position="1"
-                          cx={r2(indicator.dot1.x)}
-                          cy={r2(indicator.dot1.y)}
-                          r={1.8}
-                          fill="var(--warn)"
-                          opacity={0.35}
-                        />
-                        <circle
-                          data-testid="radar-prediction-ghost-dot"
-                          data-position="2"
-                          cx={r2(indicator.dot2.x)}
-                          cy={r2(indicator.dot2.y)}
-                          r={2.4}
-                          fill="var(--warn)"
-                          opacity={0.6}
-                        />
-                        <circle
-                          data-testid="radar-prediction-ghost-dot"
-                          data-position="3"
-                          cx={r2(indicator.dot3.x)}
-                          cy={r2(indicator.dot3.y)}
-                          r={3.0}
-                          fill="var(--warn)"
-                          opacity={0.85}
-                        />
-                      </g>
-                    ) : null
+                    const prediction = llmPrediction
+                    if (!prediction || prediction.icao !== ac.icao
+                      || !['high', 'medium'].includes(prediction.confidence)
+                      || ![prediction.origin?.bearing_deg, prediction.origin?.range_nm,
+                        prediction.projected?.bearing_deg, prediction.projected?.range_nm]
+                        .every(Number.isFinite)) return box
+
+                    // Anchor both endpoints at click time so the moving aircraft
+                    // can fly along or away from the analysed path. Clamp both
+                    // ranges to the scope ring, independently of live box placement.
+                    const start = projectToScope(prediction.origin.bearing_deg,
+                      Math.min(prediction.origin.range_nm, maxRangeNm),
+                      maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+                    const end = projectToScope(prediction.projected.bearing_deg,
+                      Math.min(prediction.projected.range_nm, maxRangeNm),
+                      maxRangeNm, SCOPE_CX, SCOPE_CY, SCOPE_MAX_R)
+                    const colour = prediction.confidence === 'high' ? 'var(--ok)' : 'var(--warn)'
                     return (
                       <>
-                        <g data-testid="radar-prediction-line" data-icao={ac.icao} pointerEvents="none">
+                        <g
+                          className="radar-llm-prediction"
+                          data-testid="radar-llm-prediction"
+                          data-icao={ac.icao}
+                          data-confidence={prediction.confidence}
+                          pointerEvents="none"
+                          opacity={0.85}
+                        >
                           <line
-                            x1={r2(lineStart.x)}
-                            y1={r2(lineStart.y)}
-                            x2={r2(lineEnd.x)}
-                            y2={r2(lineEnd.y)}
-                            stroke="var(--warn)"
+                            data-testid="radar-llm-prediction-line"
+                            x1={r2(start.x)}
+                            y1={r2(start.y)}
+                            x2={r2(end.x)}
+                            y2={r2(end.y)}
+                            stroke={colour}
                             strokeWidth={1.2}
-                            strokeDasharray="4 3"
-                            opacity={0.7}
+                            strokeDasharray="10 4 1 4"
+                            strokeLinecap="round"
+                          />
+                          <circle
+                            data-testid="radar-llm-prediction-end"
+                            cx={r2(end.x)}
+                            cy={r2(end.y)}
+                            r={2.4}
+                            fill={colour}
                           />
                         </g>
-                        {ghosts}
                         {box}
                       </>
                     )

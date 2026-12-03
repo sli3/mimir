@@ -47,9 +47,11 @@ import { useEffect, useRef, useState } from 'react'
  * @param {{thetaDegPerSec: number, deltaRNmPerSec: number}|null} vector -
  *   derivePredictionVector() result (non-null in State 3)
  * @param {{bearing_deg: number, range_nm: number}|null} projected -
- *   projectPosition() result (non-null in State 3)
+ *   predictPosition() result (non-null in State 3)
  * @param {number} trailLength - Number of trail fixes the vector was
  *   derived from
+ * @param {Function} [onResult] - Receive the guarded click-time path and
+ *   clamped confidence on success, or null on a request failure
  */
 
 // Milliseconds before the loading message escalates to the "server busy"
@@ -163,6 +165,7 @@ export default function LlmReasoningPanel({
   vector = null,
   projected = null,
   trailLength = 0,
+  onResult = undefined,
 }) {
   const [state, setState] = useState(IDLE_STATE)
   const [loadingMessage, setLoadingMessage] = useState(LOADING_MESSAGE)
@@ -215,6 +218,7 @@ export default function LlmReasoningPanel({
     return () => clearTimeout(timer)
   }, [state.status])
 
+  // Analyse a click-time snapshot; notify the parent only while guards pass.
   const handleClick = () => {
     const controller = new AbortController()
     abortRef.current = controller
@@ -258,6 +262,16 @@ export default function LlmReasoningPanel({
         const confidence = ['high', 'medium', 'low'].includes(body.confidence)
           ? body.confidence
           : 'low'
+        onResult?.({
+          icao: requestIcao,
+          confidence,
+          origin: { bearing_deg: payload.bearing_deg, range_nm: payload.range_nm },
+          projected: {
+            bearing_deg: payload.projected_bearing_deg,
+            range_nm: payload.projected_range_nm,
+          },
+          receivedAt: Date.now(),
+        })
         setState({
           status: 'result',
           verdict: String(body.verdict ?? ''),
@@ -270,6 +284,7 @@ export default function LlmReasoningPanel({
         if (err?.name === 'AbortError') return
         if (!mountedRef.current || controller.signal.aborted) return
         if (requestIcao !== icaoRef.current) return
+        onResult?.(null)
         setState({
           status: 'error',
           message: ERROR_MESSAGES[err?.cause] ?? ERROR_MESSAGE_GENERIC,

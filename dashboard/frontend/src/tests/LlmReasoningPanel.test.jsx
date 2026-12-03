@@ -51,6 +51,64 @@ afterEach(() => {
 })
 
 describe('LlmReasoningPanel', () => {
+
+  describe('result notifications', () => {
+    it.each(['high', 'medium', 'absolute'])('reports the click-time endpoints and clamped %s confidence once', async (tier) => {
+      let resolveRequest
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveRequest = resolve })))
+      const onResult = vi.fn()
+      const props = makeProps({ onResult })
+      const { rerender } = render(<LlmReasoningPanel {...props} />)
+      fireEvent.click(screen.getByRole('button'))
+      // Position updates during inference must not move the analysed path.
+      rerender(<LlmReasoningPanel {...props} bearing_deg={90} range_nm={20} projected={{ bearing_deg: 100, range_nm: 30 }} />)
+      const beforeResponse = Date.now()
+      await act(async () => {
+        resolveRequest({ ok: true, json: async () => ({ ...okBody, confidence: tier }) })
+      })
+      expect(onResult).toHaveBeenCalledTimes(1)
+      expect(onResult).toHaveBeenCalledWith({
+        icao: 'ABC123', confidence: tier === 'absolute' ? 'low' : tier,
+        origin: { bearing_deg: 45, range_nm: 10 },
+        projected: { bearing_deg: 67.5, range_nm: 5.5 },
+        receivedAt: expect.any(Number),
+      })
+      expect(onResult.mock.calls[0][0].receivedAt).toBeGreaterThanOrEqual(beforeResponse)
+      expect(onResult.mock.calls[0][0].receivedAt).toBeLessThanOrEqual(Date.now())
+    })
+
+    it('reports null on a guarded request failure', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+      const onResult = vi.fn()
+      render(<LlmReasoningPanel {...makeProps({ onResult })} />)
+      fireEvent.click(screen.getByRole('button'))
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith(null))
+      expect(onResult).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['selection', 'unmount'])('does not notify after %s on late success or failure', async (change) => {
+      for (const fails of [false, true]) {
+        let resolveRequest
+        let rejectRequest
+        vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve, reject) => {
+          resolveRequest = resolve
+          rejectRequest = reject
+        })))
+        const onResult = vi.fn()
+        const view = render(<LlmReasoningPanel {...makeProps({ onResult })} />)
+        fireEvent.click(screen.getByRole('button'))
+        if (change === 'unmount') view.unmount()
+        else view.rerender(<LlmReasoningPanel {...makeProps({ icao: 'DEF456', onResult })} />)
+        await act(async () => {
+          if (fails) rejectRequest(new TypeError('offline'))
+          else resolveRequest({ ok: true, json: async () => okBody })
+        })
+        expect(onResult).not.toHaveBeenCalled()
+        view.unmount()
+      }
+    })
+  })
+
   describe('idle state', () => {
     it('renders the sentence-case trigger button with shared glass cockpit styling', () => {
       render(<LlmReasoningPanel {...makeProps()} />)

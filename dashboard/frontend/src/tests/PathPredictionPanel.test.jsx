@@ -101,13 +101,15 @@ describe('PathPredictionPanel', () => {
   })
 
   describe('physics state (2+ trail points)', () => {
-    it('sends a track-based projected point while retaining trail-derived reasoning rates', async () => {
+    it('forwards the analysed track-based path while retaining trail-derived reasoning rates', async () => {
       // The trail implies a turning, closing vector, while current motion is
-      // due east. The reasoning request must carry both distinct quantities.
+      // due east. The request retains both quantities; the callback forwards
+      // the analysed endpoints even when confidence is low.
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
         ok: true,
         json: async () => ({ status: 'ok', verdict: 'Track projection received', confidence: 'low', notes: '' }),
       })
+      const onLlmResult = vi.fn()
       const view = render(
         <PathPredictionPanel
           adsbAircraft={{ ABC123: makeAc({ bearing_deg: 0, range_nm: 3, track: 90, groundspeed: 320 }) }}
@@ -118,6 +120,7 @@ describe('PathPredictionPanel', () => {
               { bearing_deg: 60, range_nm: 10, ts: 10000 },
             ],
           })}
+          onLlmResult={onLlmResult}
         />
       )
       try {
@@ -133,6 +136,13 @@ describe('PathPredictionPanel', () => {
         expect(payload.delta_r_nm_per_sec).toBe(-0.5)
         expect(payload.trail_length).toBe(2)
         expect(await screen.findByText('Track projection received')).toBeInTheDocument()
+        expect(onLlmResult).toHaveBeenCalledTimes(1)
+        expect(onLlmResult).toHaveBeenCalledWith({
+          icao: 'ABC123', confidence: 'low',
+          origin: { bearing_deg: 0, range_nm: 3 },
+          projected: { bearing_deg: payload.projected_bearing_deg, range_nm: payload.projected_range_nm },
+          receivedAt: expect.any(Number),
+        })
       } finally {
         view.unmount()
         fetchSpy.mockRestore()

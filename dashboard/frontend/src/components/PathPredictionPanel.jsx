@@ -37,12 +37,14 @@ const HIGH_TURN_RATE_DEG_PER_SEC = 3.0
  * @param {string|null} selectedIcao - Currently selected ICAO
  * @param {Object} trailsRef - Read-only shared Map of trail fixes
  * @param {number} maxRangeNm - Range used by the valid-position guard
+ * @param {Function} [onLlmResult] - Forward guarded analysis results to the page
  */
 export default function PathPredictionPanel({
   adsbAircraft = {},
   selectedIcao = null,
   trailsRef = { current: new Map() },
   maxRangeNm = 40,
+  onLlmResult,
 }) {
   // Same defensive pattern as AircraftDetailPanel.jsx: a selected ICAO
   // that has dropped out of the aircraft map is treated as no selection.
@@ -184,6 +186,7 @@ export default function PathPredictionPanel({
             vector={prediction.vector}
             projected={prediction.projected}
             trailLength={prediction.history?.length ?? 0}
+            onResult={onLlmResult}
           />
         </div>
       </div>

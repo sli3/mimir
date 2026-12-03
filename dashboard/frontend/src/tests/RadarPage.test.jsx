@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, within, act } from '@testing-library/react'
 
 vi.mock('../hooks/useSocket.js')
 
@@ -199,5 +199,101 @@ describe('RadarPage', () => {
     expect(within(pinned).queryByText('ICAO')).toBeNull()
     expect(screen.queryByText('Pinned')).toBeNull()
     expect(screen.getByTestId('radar-blip')).toHaveAttribute('aria-pressed', 'false')
+  })
+})
+
+// Exercise the real scope, prediction panel and request lifecycle together.
+describe('RadarPage analysed path lifecycle', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  /** Supply two spaced position updates so both aircraft can be analysed. */
+  const renderWithHistory = () => {
+    const aircraftAt = (timestamp, bearing) => ({
+      ABC123: { icao: 'ABC123', callsign: 'TEST1', bearing_deg: bearing, range_nm: 10, timestamp },
+      DEF456: { icao: 'DEF456', callsign: 'TEST2', bearing_deg: 200, range_nm: 20, timestamp },
+    })
+    const updateSocket = (timestamp, bearing) => useSocket.mockReturnValue(makeMock({
+      systemStats: { active_frequency_hz: 1090000000 },
+      adsbAircraft: aircraftAt(timestamp, bearing),
+    }))
+    updateSocket('2026-12-03T00:00:01.000Z', 30)
+    const view = render(<RadarPage />)
+    updateSocket('2026-12-03T00:00:11.000Z', 40)
+    view.rerender(<RadarPage />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'TEST1' })[0])
+    return {
+      ...view,
+      // A gap in position time resets history without advancing the analysis timer.
+      gatherAgain: () => {
+        updateSocket('2026-12-03T00:02:00.000Z', 50)
+        view.rerender(<RadarPage />)
+      },
+    }
+  }
+
+  /** Resolve a real manual analysis without depending on timer-based polling. */
+  const analyse = async (confidence = 'high') => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'ok', verdict: 'Stable path', confidence, notes: '' }),
+    }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Analyse path with LLM' }))
+    })
+  }
+
+  it.each(['high', 'medium', 'low', 'absolute'])('draws only accepted analysis for confidence %s', async (confidence) => {
+    renderWithHistory()
+    expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+    await analyse(confidence)
+    if (confidence === 'high' || confidence === 'medium') {
+      expect(screen.getByTestId('radar-llm-prediction')).toHaveAttribute('data-confidence', confidence)
+    } else {
+      expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+    }
+  })
+
+  it.each(['TEST1', 'TEST2'])('clears the analysed path when selecting %s', async (callsign) => {
+    renderWithHistory()
+    await analyse()
+    expect(screen.getByTestId('radar-llm-prediction')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: callsign })[0])
+    expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+    // Reselect A after switching or deselecting: the old result stays cleared.
+    fireEvent.click(screen.getAllByRole('button', { name: 'TEST1' })[0])
+    expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+  })
+
+  it('ignores a late response for A after B is selected', async () => {
+    renderWithHistory()
+    let resolveRequest
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveRequest = resolve })))
+    fireEvent.click(screen.getByRole('button', { name: 'Analyse path with LLM' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'TEST2' })[0])
+    await act(async () => {
+      resolveRequest({ ok: true, json: async () => ({ status: 'ok', confidence: 'high' }) })
+    })
+    expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Analyse path with LLM' })).not.toBeDisabled()
+  })
+
+  it('expires 45 s after receipt even when history returns to gathering', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-03T00:00:11.000Z'))
+    const view = renderWithHistory()
+    await analyse()
+    expect(screen.getByTestId('radar-llm-prediction')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(20000) })
+    view.gatherAgain()
+    expect(screen.getByTestId('radar-prediction-gathering')).toBeInTheDocument()
+    expect(screen.queryByTestId('radar-prediction-llm')).toBeNull()
+    expect(screen.getByTestId('radar-llm-prediction')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(24999) })
+    expect(screen.getByTestId('radar-llm-prediction')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(screen.queryByTestId('radar-llm-prediction')).toBeNull()
   })
 })
