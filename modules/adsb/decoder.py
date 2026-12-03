@@ -78,7 +78,8 @@ class AdsbDecoder:
         candidate pairs. Positions can therefore appear at the next flush
         after the first pair.
         The wrapper harvests resolved dictionaries with their original frame
-        decode times and skips positions older than an already released fix.
+        timestamps (estimated capture times from the subscriber) and skips
+        positions older than an already released fix.
 
     DF4/DF5 trust gate (TD-54-6):
         DF4 (altitude reply) and DF5 (identity reply) do not carry the ICAO
@@ -137,9 +138,10 @@ class AdsbDecoder:
 
         Args:
             raw_hex: 28-character hex string (14 bytes) from the demodulator.
-            timestamp: Unix epoch frame decode time, also used for pair
-                matching, cache freshness and message timestamps. Defaults
-                to ``time.time()``; this is not a capture timestamp.
+            timestamp: Unix epoch frame time, also used for pair matching,
+                cache freshness and message timestamps. The subscriber passes
+                an estimated capture time. Defaults to ``time.time()``, which
+                is a decode time.
 
         Returns:
             ``AdsbMessage`` on success, or ``None`` if the frame is not a
@@ -401,8 +403,9 @@ class AdsbDecoder:
         Calls the underlying ``PipeDecoder.flush()``, which retro-fills
         latitude/longitude on the ``Decoded`` result dicts that were held
         in the bootstrap buffer.  This method then collects those newly-
-        resolved positions using their original frame decode times. Newer
-        global fixes replace local references; older fixes cannot rewind them.
+        resolved positions using their original frame timestamps (estimated
+        capture times from the subscriber). Newer global fixes replace local
+        references; older fixes cannot rewind them.
         Harvests at or before the newest released position are skipped.
 
         Subsequent single frames can use a recent harvested global fix as

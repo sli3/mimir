@@ -73,6 +73,108 @@ class TestAdsbSubscriber:
         sub.receive(np.zeros(100, dtype=np.complex64), 1_090_000_000.0, 2_000_000.0)
         assert not sub._queue.empty()
 
+    def test_receive_queues_chunk_receipt_time(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Queue original chunk metadata and its wall-clock receipt time."""
+        sub = AdsbSubscriber(broadcast_fn=MagicMock())
+        iq_chunk = np.zeros(1024, dtype=np.complex64)
+        received_at = 1000.0
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.time.time", lambda: received_at,
+        )
+
+        sub.receive(iq_chunk, AU_ADSB_FREQUENCY_HZ, 2_000_000.0)
+        queued = sub._queue.get_nowait()
+
+        assert len(queued) == 4
+        assert queued[0] is iq_chunk
+        assert queued[1:] == (AU_ADSB_FREQUENCY_HZ, 2_000_000.0, received_at)
+
+    def test_decode_loop_passes_sample_offset_timestamps(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Estimate distinct capture times from receipt and sample offsets."""
+        sub = AdsbSubscriber(broadcast_fn=MagicMock())
+        iq_chunk = np.zeros(1024, dtype=np.complex64)
+        rate = 2_000_000.0
+        received_at = 1000.0
+        frames = [("00" * 14, 100), ("11" * 14, 900)]
+        sub._demodulator.demodulate_frames = MagicMock(return_value=frames)
+        sub._decoder.decode = MagicMock(return_value=None)
+        # The worker needs only a monotonic clock, even after queueing delays.
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.time",
+            SimpleNamespace(monotonic=lambda: 0.0),
+        )
+
+        def next_chunk(
+            timeout: float,
+        ) -> tuple[np.ndarray, float, float, float]:
+            """Supply one queued chunk and finish its decode iteration."""
+            sub._running = False
+            return iq_chunk, float(AU_ADSB_FREQUENCY_HZ), rate, received_at
+
+        sub._queue.get = MagicMock(side_effect=next_chunk)
+        sub._running = True
+        sub._decode_loop()
+
+        calls = sub._decoder.decode.call_args_list
+        assert [call.args for call in calls] == [
+            (raw_hex,) for raw_hex, _ in frames
+        ]
+        timestamps = [call.kwargs["timestamp"] for call in calls]
+        assert timestamps == [
+            received_at - (len(iq_chunk) - start) / rate for _, start in frames
+        ]
+        assert timestamps[0] < timestamps[1]
+
+    @pytest.mark.parametrize("second_start", [100, 900])
+    def test_decode_loop_keeps_overlapping_chunk_times_increasing(
+        self, monkeypatch: pytest.MonkeyPatch, second_start: int,
+    ) -> None:
+        """Advance earlier or equal estimates to 1 us after the last frame."""
+        sub = AdsbSubscriber(broadcast_fn=MagicMock())
+        iq_chunk = np.zeros(1024, dtype=np.complex64)
+        rate = 2_000_000.0
+        received_at = 1000.0
+        sub._demodulator.demodulate_frames = MagicMock(
+            side_effect=[
+                [("00" * 14, 100), ("11" * 14, 900)],
+                [("22" * 14, second_start)],
+            ],
+        )
+        sub._decoder.decode = MagicMock(return_value=None)
+        monkeypatch.setattr(
+            "modules.adsb.subscriber.time",
+            SimpleNamespace(monotonic=lambda: 0.0),
+        )
+        chunks_remaining = 2
+
+        def next_chunk(
+            timeout: float,
+        ) -> tuple[np.ndarray, float, float, float]:
+            """Supply overlapping chunks and finish the second iteration."""
+            nonlocal chunks_remaining
+            chunks_remaining -= 1
+            if chunks_remaining == 0:
+                sub._running = False
+            return iq_chunk, float(AU_ADSB_FREQUENCY_HZ), rate, received_at
+
+        sub._queue.get = MagicMock(side_effect=next_chunk)
+        sub._running = True
+        sub._decode_loop()
+
+        calls = sub._decoder.decode.call_args_list
+        timestamps = [call.kwargs["timestamp"] for call in calls]
+        last_chunk_frame_ts = received_at - (len(iq_chunk) - 900) / rate
+        assert timestamps == [
+            received_at - (len(iq_chunk) - 100) / rate,
+            last_chunk_frame_ts,
+            last_chunk_frame_ts + 1e-6,
+        ]
+        assert sub._last_frame_ts == timestamps[-1]
+
     def test_subscriber_accepts_frequency_within_tolerance(self):
         """IQ chunks within 2 MHz of 1090 MHz are queued."""
         sub = AdsbSubscriber(broadcast_fn=lambda m: None)
@@ -189,7 +291,7 @@ class TestAdsbSubscriber:
         assert len(harvested) == 0
 
     def test_scan_result_fn_called_on_successful_decode(self) -> None:
-        """Wait for the decoded ICAO to arrive through scan_result_fn."""
+        """Deliver a timestamped frame's ICAO through scan_result_fn."""
         broadcast_messages = []
         scan_result_messages = []
 
@@ -210,13 +312,19 @@ class TestAdsbSubscriber:
             scan_result_fn=scan_result_spy,
         )
 
-        def fake_demodulate(iq_chunk):
-            return ["8D406B902015A678D4D220AA4BDA"]
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return one candidate frame with its preamble sample index."""
+            return [("8D406B902015A678D4D220AA4BDA", 0)]
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage:
+            """Accept an estimated capture timestamp and return the message."""
             return msg
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -235,7 +343,7 @@ class TestAdsbSubscriber:
         assert scan_result_messages[0].icao == "7C4B4C"
 
     def test_scan_result_fn_not_required(self) -> None:
-        """Wait for a broadcast when no scan_result_fn callback is supplied."""
+        """Broadcast a timestamped frame without a scan_result_fn callback."""
         broadcast_messages = []
 
         def broadcast_spy(msg):
@@ -249,13 +357,19 @@ class TestAdsbSubscriber:
 
         sub = AdsbSubscriber(broadcast_fn=broadcast_spy)
 
-        def fake_demodulate(iq_chunk):
-            return ["8D406B902015A678D4D220AA4BDA"]
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return one candidate frame with its preamble sample index."""
+            return [("8D406B902015A678D4D220AA4BDA", 0)]
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage:
+            """Accept an estimated capture timestamp and return the message."""
             return msg
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -297,7 +411,7 @@ class TestAdsbSubscriber:
         assert harvested_scan[0].icao == "7C4B4C"
 
     def test_decode_loop_attaches_bearing_report(self) -> None:
-        """Wait for a first bearing report with no bearing rate yet."""
+        """Attach a first bearing report to a timestamped frame's message."""
         broadcast_messages = []
 
         def broadcast_spy(msg):
@@ -311,13 +425,19 @@ class TestAdsbSubscriber:
 
         sub = AdsbSubscriber(broadcast_fn=broadcast_spy)
 
-        def fake_demodulate(iq_chunk):
-            return ["8D406B902015A678D4D220AA4BDA"]
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return one candidate frame with its preamble sample index."""
+            return [("8D406B902015A678D4D220AA4BDA", 0)]
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage:
+            """Accept an estimated capture timestamp and return the message."""
             return msg
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -338,7 +458,7 @@ class TestAdsbSubscriber:
         assert broadcast_messages[0].delta_r_deg_per_sec is None
 
     def test_decode_loop_computes_delta_r_on_second_message(self) -> None:
-        """Wait for the second report to carry a bearing rate in degrees/s."""
+        """Keep bearing rate in degrees/s when decoding timestamped frames."""
         broadcast_messages = []
 
         def broadcast_spy(msg):
@@ -365,13 +485,19 @@ class TestAdsbSubscriber:
         ]
         msgs = [msg1, msg2]
 
-        def fake_demodulate(iq_chunk):
-            return [hex_strings.pop(0)] if hex_strings else []
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return the next candidate frame and its preamble index."""
+            return [(hex_strings.pop(0), 0)] if hex_strings else []
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage | None:
+            """Accept a capture timestamp and return the next message."""
             return msgs.pop(0) if msgs else None
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -408,7 +534,7 @@ class TestAdsbSubscriber:
         assert harvested[0].bearing_deg is not None
 
     def test_decode_loop_attaches_range_nm(self) -> None:
-        """Wait for a decoded report with a positive range in nautical miles."""
+        """Attach a positive nautical-mile range to a timestamped frame."""
         broadcast_messages = []
 
         def broadcast_spy(msg):
@@ -422,13 +548,19 @@ class TestAdsbSubscriber:
 
         sub = AdsbSubscriber(broadcast_fn=broadcast_spy)
 
-        def fake_demodulate(iq_chunk):
-            return ["8D406B902015A678D4D220AA4BDA"]
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return one candidate frame with its preamble sample index."""
+            return [("8D406B902015A678D4D220AA4BDA", 0)]
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage:
+            """Accept an estimated capture timestamp and return the message."""
             return msg
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -463,7 +595,7 @@ class TestAdsbSubscriber:
         assert isinstance(harvested[0].range_nm, float)
 
     def test_decode_loop_handles_message_with_no_position(self) -> None:
-        """Wait for a report with empty position, bearing and range fields."""
+        """Keep empty position, bearing and range on a timestamped frame."""
         broadcast_messages = []
 
         def broadcast_spy(msg):
@@ -477,13 +609,19 @@ class TestAdsbSubscriber:
 
         sub = AdsbSubscriber(broadcast_fn=broadcast_spy)
 
-        def fake_demodulate(iq_chunk):
-            return ["8D406B902015A678D4D220AA4BDA"]
+        def fake_demodulate_frames(
+            iq_chunk: np.ndarray,
+        ) -> list[tuple[str, int]]:
+            """Return one candidate frame with its preamble sample index."""
+            return [("8D406B902015A678D4D220AA4BDA", 0)]
 
-        def fake_decode(raw_hex):
+        def fake_decode(
+            raw_hex: str, timestamp: float | None = None,
+        ) -> AdsbMessage:
+            """Accept an estimated capture timestamp and return the message."""
             return msg
 
-        sub._demodulator.demodulate = fake_demodulate
+        sub._demodulator.demodulate_frames = fake_demodulate_frames
         sub._decoder.decode = fake_decode
 
         iq_chunk = np.zeros(1024, dtype=np.complex64)
@@ -615,7 +753,7 @@ class TestAdsbSubscriber:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Log plain cumulative counts on cadence and preserve broadcasts."""
+        """Log counts on cadence and broadcast timestamped frame reports."""
         monkeypatch.setattr(
             "modules.adsb.subscriber._stats_colour_enabled", lambda: False,
         )
@@ -630,8 +768,8 @@ class TestAdsbSubscriber:
             track=None, vertical_rate=None, raw_hex="00" * 14,
             timestamp=datetime.fromtimestamp(1000.0, timezone.utc),
         )
-        sub._demodulator.demodulate = MagicMock(
-            return_value=["00" * 14, "11" * 14],
+        sub._demodulator.demodulate_frames = MagicMock(
+            return_value=[("00" * 14, 0), ("11" * 14, 300)],
         )
         sub._decoder.decode = MagicMock(side_effect=[msg, None])
         sub._decoder.stats = MagicMock(
@@ -653,12 +791,16 @@ class TestAdsbSubscriber:
         iq_chunk = np.zeros(100, dtype=np.complex64)
         iterations = 0
 
-        def next_chunk(timeout: float) -> tuple[np.ndarray, float, float]:
-            """Deliver one chunk, then idle until the second log interval."""
+        def next_chunk(
+            timeout: float,
+        ) -> tuple[np.ndarray, float, float, float]:
+            """Deliver one timestamped chunk, then idle to the second log."""
             nonlocal iterations
             iterations += 1
             if iterations == 1:
-                return iq_chunk, float(AU_ADSB_FREQUENCY_HZ), 2_000_000.0
+                return (
+                    iq_chunk, float(AU_ADSB_FREQUENCY_HZ), 2_000_000.0, 1000.0,
+                )
             if iterations == 4:
                 sub._running = False
             raise queue.Empty

@@ -55,6 +55,26 @@ class TestAdsbDemodulator:
         assert len(result) == 1
         assert len(result[0]) == 28
 
+    def test_demodulate_frames_preserves_hex_and_start_index(self) -> None:
+        """Return the wrapper's hex string with its non-zero preamble index."""
+        demod = AdsbDemodulator()
+        start = 37
+        chunk = np.full(1024, 0.1, dtype=np.float32)
+        for index in PREAMBLE_HIGH_INDICES:
+            chunk[start + index] = 1.0
+
+        # Encode alternating bits after the offset preamble.
+        data_start = start + PREAMBLE_SAMPLES
+        for k in range(DATA_BITS):
+            chip = data_start + k * 2
+            chunk[chip:chip + 2] = (0.8, 0.2) if k % 2 == 0 else (0.2, 0.8)
+
+        iq = chunk.astype(np.complex64)
+        frames = demod.demodulate_frames(iq)
+
+        assert frames == [("aa" * 14, start)]
+        assert [raw_hex for raw_hex, _ in frames] == demod.demodulate(iq)
+
     def test_no_preamble_in_noise(self):
         """Gaussian noise should not produce many false preamble matches."""
         demod = AdsbDemodulator()

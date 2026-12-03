@@ -40,7 +40,7 @@ class AdsbSubscriber:
     """Decode shared IQ chunks, broadcast reports and log cumulative counts."""
 
     def __init__(self, broadcast_fn: Callable, scan_result_fn: Callable | None = None) -> None:
-        """Initialise callbacks, decoder state and processing counts.
+        """Initialise callbacks, decoder state, frame timing and counts.
 
         Args:
             broadcast_fn: Called with an ``AdsbMessage`` when a frame
@@ -58,6 +58,7 @@ class AdsbSubscriber:
         self._bearing_tracker = BearingTracker()
         self._last_harvest_ts: float = time.monotonic()
         self._last_stats_ts: float = time.monotonic()
+        self._last_frame_ts: float | None = None
         self._iq_chunks: int = 0
         self._candidate_frames: int = 0
 
@@ -70,15 +71,21 @@ class AdsbSubscriber:
         """Accept an IQ chunk if frequency is near the AU ADS-B frequency.
 
         Drops the chunk silently if the internal queue is full.
+        The queued ``received_at`` estimates when the chunk's last sample
+        arrived: ``receive()`` is called just after the SDR read, with a small
+        offset added by any earlier subscribers.
 
         Args:
             iq_chunk: Complex64 IQ samples.
             freq_hz: Centre frequency of the chunk (Hz).
             sample_rate_hz: Sample rate of the chunk (Hz).
         """
+        received_at = time.time()
         if abs(freq_hz - AU_ADSB_FREQUENCY_HZ) <= FREQ_TOLERANCE_HZ:
             try:
-                self._queue.put_nowait((iq_chunk, freq_hz, sample_rate_hz))
+                self._queue.put_nowait(
+                    (iq_chunk, freq_hz, sample_rate_hz, received_at)
+                )
             except queue.Full:
                 logger.debug("ADS-B queue full — dropping chunk")
 
@@ -135,7 +142,9 @@ class AdsbSubscriber:
         those totals with decoder statistics on a monotonic 60 s cadence.
         Stats use bold cyan only on a stderr TTY with NO_COLOR unset or empty;
         the terminal and environment are checked for each stats log.
-        Frames receive decode times from the decoder, not capture times.
+        Frames carry estimated capture times from chunk receipt and sample
+        offset, kept non-decreasing across chunks. Demo sample rates can differ
+        from producer pacing, otherwise causing chunk times to overlap.
         """
         while self._running:
             now = time.monotonic()
@@ -161,16 +170,28 @@ class AdsbSubscriber:
                 )
                 self._last_stats_ts = now
             try:
-                iq_chunk, freq_hz, sample_rate_hz = self._queue.get(timeout=0.1)
+                (
+                    iq_chunk, freq_hz, sample_rate_hz, received_at,
+                ) = self._queue.get(timeout=0.1)
             except queue.Empty:
                 continue
 
             try:
                 self._iq_chunks += 1
-                hex_strings = self._demodulator.demodulate(iq_chunk)
-                self._candidate_frames += len(hex_strings)
-                for raw_hex in hex_strings:
-                    msg = self._decoder.decode(raw_hex)
+                frames = self._demodulator.demodulate_frames(iq_chunk)
+                self._candidate_frames += len(frames)
+                for raw_hex, start in frames:
+                    frame_ts = (
+                        received_at - (len(iq_chunk) - start) / sample_rate_hz
+                    )
+                    # Overlapping chunk estimates must not rewind frame time.
+                    if (
+                        self._last_frame_ts is not None
+                        and frame_ts <= self._last_frame_ts
+                    ):
+                        frame_ts = self._last_frame_ts + 1e-6
+                    self._last_frame_ts = frame_ts
+                    msg = self._decoder.decode(raw_hex, timestamp=frame_ts)
                     if msg is not None:
                         logger.info(
                             "ADS-B decoded: ICAO %s callsign %s alt %s",

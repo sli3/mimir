@@ -31,7 +31,18 @@ class AdsbDemodulator:
     """Extract ADS-B Mode S extended squitter frames from raw IQ samples."""
 
     def demodulate(self, iq_chunk: np.ndarray) -> list[str]:
-        """Convert an IQ chunk into a list of candidate ADS-B hex strings.
+        """Wrap ``demodulate_frames()`` and return only candidate hex strings.
+
+        Args:
+            iq_chunk: Complex64 IQ samples.
+
+        Returns:
+            List of 28-character hex strings (one per candidate frame).
+        """
+        return [raw_hex for raw_hex, _ in self.demodulate_frames(iq_chunk)]
+
+    def demodulate_frames(self, iq_chunk: np.ndarray) -> list[tuple[str, int]]:
+        """Extract candidate ADS-B hex strings and preamble start indices.
 
         The demodulator is intentionally simple: it scans the amplitude
         envelope for the 8 us ADS-B preamble and then extracts 112 PPM
@@ -41,13 +52,14 @@ class AdsbDemodulator:
             iq_chunk: Complex64 IQ samples.
 
         Returns:
-            List of 28-character hex strings (one per candidate frame).
+            List of (28-character hex string, preamble start sample index)
+            tuples, ordered by sample index within the chunk.
         """
         if len(iq_chunk) < MESSAGE_SAMPLES:
             return []
 
         mag = np.abs(iq_chunk).astype(np.float32)
-        frames: list[str] = []
+        frames: list[tuple[str, int]] = []
 
         # Vectorised preamble high/low extraction.  For each candidate
         # starting sample i we need the mean of the high indices and the
@@ -85,7 +97,7 @@ class AdsbDemodulator:
             bits = self._extract_bits(mag, i)
             hex_str = self._bits_to_hex(bits)
             if hex_str is not None:
-                frames.append(hex_str)
+                frames.append((hex_str, int(i)))
                 last_end = i + MESSAGE_SAMPLES
 
         return frames
