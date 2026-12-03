@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 
 import LlmReasoningPanel from '../components/LlmReasoningPanel.jsx'
+import { PREDICTION_HORIZON_SEC } from '../utils/pathPrediction.js'
 
 // Fixture mirrors the props PathPredictionPanel passes in State 3:
 // a selected aircraft with a derived vector and a 45 s projection.
@@ -210,6 +211,50 @@ describe('LlmReasoningPanel', () => {
       expect(
         screen.getByText('Projection consistent with current vector.')
       ).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+    })
+
+    it('expires from the shared result time, retains the result, and allows a fresh request', async () => {
+      vi.useFakeTimers()
+      const fetchMock = mockFetchOk()
+      vi.stubGlobal('fetch', fetchMock)
+      const onResult = vi.fn()
+      const props = makeProps({ onResult })
+      const { rerender, unmount } = render(<LlmReasoningPanel {...props} />)
+      fireEvent.click(screen.getByRole('button'))
+      await act(async () => {})
+      const receivedAt = onResult.mock.calls[0][0].receivedAt
+      expect(receivedAt).toBe(Date.now())
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+      act(() => vi.advanceTimersByTime(PREDICTION_HORIZON_SEC * 1000 - 1))
+      // Live prop updates must not restart the result's expiry horizon.
+      rerender(<LlmReasoningPanel {...props} bearing_deg={90} />)
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(1))
+
+      expect(screen.getByText('Expired')).toBeInTheDocument()
+      expect(screen.getByText(okBody.verdict).parentElement).toHaveClass('radar-prediction-llm-result-expired')
+      expect(screen.getByText('HIGH CONFIDENCE')).toBeInTheDocument()
+      expect(screen.getByText(okBody.notes)).toBeInTheDocument()
+      const button = screen.getByRole('button', { name: 'Analyse path with LLM' })
+      expect(button).not.toBeDisabled()
+      fireEvent.click(button)
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).toBeDisabled()
+      await act(async () => {})
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(onResult).toHaveBeenCalledTimes(2)
+      expect(onResult.mock.calls[1][0]).toMatchObject({
+        receivedAt: receivedAt + PREDICTION_HORIZON_SEC * 1000,
+        origin: { bearing_deg: 90, range_nm: 10 },
+      })
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      unmount()
     })
 
     it('does not render the prediction glyph in the result state (Phase 58-FIX)', async () => {
@@ -260,6 +305,39 @@ describe('LlmReasoningPanel', () => {
       await waitFor(() =>
         expect(screen.getByText('LLM unreachable')).toBeInTheDocument()
       )
+      expect(screen.getByRole('button', { name: 'Analyse path with LLM' })).not.toBeDisabled()
+    })
+
+    it('clears the error during retries, reports repeated failure, and accepts a successful retry', async () => {
+      vi.useFakeTimers()
+      const fetchMock = mockFetchOk()
+        .mockRejectedValueOnce(new TypeError('offline'))
+        .mockRejectedValueOnce(new TypeError('still offline'))
+      vi.stubGlobal('fetch', fetchMock)
+      const onResult = vi.fn()
+      const { unmount } = render(<LlmReasoningPanel {...makeProps({ onResult })} />)
+      fireEvent.click(screen.getByRole('button'))
+      await act(async () => {})
+      expect(screen.getByText('LLM unreachable')).toBeInTheDocument()
+      expect(onResult).toHaveBeenNthCalledWith(1, null)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Analyse path with LLM' }))
+      expect(screen.queryByText('LLM unreachable')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).toBeDisabled()
+      expect(screen.getByText('ANALYSING…')).toBeInTheDocument()
+      await act(async () => {})
+      expect(screen.getByText('LLM unreachable')).toBeInTheDocument()
+      expect(onResult).toHaveBeenNthCalledWith(2, null)
+
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.queryByText('LLM unreachable')).not.toBeInTheDocument()
+      await act(async () => {})
+      expect(screen.getByText(okBody.verdict)).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(onResult).toHaveBeenCalledTimes(3)
+      expect(onResult).toHaveBeenNthCalledWith(3, expect.objectContaining({ icao: 'ABC123' }))
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      unmount()
     })
 
     it('maps a server timeout cause to the timeout message', async () => {
@@ -359,6 +437,29 @@ describe('LlmReasoningPanel', () => {
   })
 
   describe('lifecycle guards', () => {
+    it('clears the expiry timer on selection changes and cannot expire a newer result', async () => {
+      vi.useFakeTimers()
+      vi.stubGlobal('fetch', mockFetchOk())
+      const timersBefore = vi.getTimerCount()
+      const { rerender, unmount } = render(<LlmReasoningPanel {...makeProps()} />)
+      fireEvent.click(screen.getByRole('button'))
+      await act(async () => {})
+      expect(vi.getTimerCount()).toBe(timersBefore + 1)
+      act(() => vi.advanceTimersByTime(10000))
+      rerender(<LlmReasoningPanel {...makeProps({ icao: 'DEF456' })} />)
+      expect(vi.getTimerCount()).toBe(timersBefore)
+      expect(screen.queryByText(okBody.verdict)).not.toBeInTheDocument()
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button'))
+      await act(async () => {})
+      act(() => vi.advanceTimersByTime(PREDICTION_HORIZON_SEC * 1000 - 10000))
+      expect(screen.queryByText('Expired')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      unmount()
+      expect(vi.getTimerCount()).toBe(timersBefore)
+    })
+
     it('resets to idle when the selected icao changes', async () => {
       vi.stubGlobal('fetch', mockFetchOk())
 

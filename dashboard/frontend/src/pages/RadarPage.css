@@ -349,6 +349,12 @@
 .radar-shell .radar-prediction-llm-confidence-low,
 .radar-shell .radar-prediction-llm-error { color: var(--alert); }
 
+.radar-shell .radar-prediction-llm-result-expired { opacity: .5; }
+.radar-shell .radar-prediction-llm-expired-label {
+  color: var(--text-dim);
+  font-size: var(--fs-label);
+}
+
 /* The pulse follows the glyph's rotated group; reduced motion keeps it static. */
 .radar-shell .prediction-glyph-pulse { animation: radar-prediction-pulse 2.4s linear infinite; }
 

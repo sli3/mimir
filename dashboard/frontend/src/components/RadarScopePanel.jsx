@@ -18,7 +18,7 @@ const SCOPE_MAX_R = 150
 const HEADING_RAY_MIN_PX = SCOPE_MAX_R * 0.22
 
 // The trail cap also supplies RadarPage's metadata.
-// TRAIL_STALE_MS mirrors useSocket.js's adsbAircraft cutoff (useSocket.js:193) and the backend's AIRCRAFT_EXPIRY_SEC — both
+// TRAIL_STALE_MS mirrors ADSB_AIRCRAFT_CUTOFF_MS in useSocket.js and the backend's AIRCRAFT_EXPIRY_SEC — both
 // are meant to represent "how long before we consider an aircraft's last
 // known position too old to trust", but are currently three independent
 // hardcoded literals with no shared source. Documented pre-existing

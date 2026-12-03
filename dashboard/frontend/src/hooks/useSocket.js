@@ -6,6 +6,16 @@ import { BAND_GROUPS } from '../constants/bands.js'
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000'
 
+export const ADSB_AIRCRAFT_CUTOFF_MS = 90000
+export const ADSB_PRUNE_INTERVAL_MS = 5000
+
+/** Prune stale live aircraft, preserving the map reference when none expire. */
+function pruneAdsbAircraft(aircraft, now) {
+  const entries = Object.entries(aircraft)
+  const retained = entries.filter(([, record]) => record.receivedAt > now - ADSB_AIRCRAFT_CUTOFF_MS)
+  return retained.length === entries.length ? aircraft : Object.fromEntries(retained)
+}
+
 /** Initial state for the AI reasoning slot. Every field is null at startup
  *  and is populated from `scan_result` events by the LLM pipeline or the
  *  decoder-driven path (Phase 32). The new ``source`` field indicates which
@@ -38,6 +48,7 @@ const INITIAL_AI_REASONING = {
 
 /**
  * Subscribe to the Mimir SocketIO event stream once per mount.
+ * Prune stale live aircraft on messages and a timer, retaining aircraft history.
  * Adopt the scanner's active frequency locally when stats report that the
  * focused band is unsupported, without emitting another retune request.
  *
@@ -187,13 +198,10 @@ export function useSocket({ skipInitialRetune = false } = {}) {
         // Mode S typecodes carry disjoint field sets (callsign-only,
         // velocity-only, position-only), so a partial frame must not
         // clobber previously-known fields with nulls. receivedAt always
-        // updates so the 90-second cutoff below still tracks liveness.
+        // updates so ADSB_AIRCRAFT_CUTOFF_MS still tracks liveness.
         const merged = mergeAircraftRecord(prev[data.icao] || null, data, now)
         const updated = { ...prev, [data.icao]: merged }
-        const cutoff = now - 90000
-        return Object.fromEntries(
-          Object.entries(updated).filter(([, v]) => v.receivedAt > cutoff)
-        )
+        return pruneAdsbAircraft(updated, now)
       })
       setAdsbAircraftHistory((prev) => {
         // BUG-06: the history is a most-recent-per-ICAO snapshot ring
@@ -213,7 +221,13 @@ export function useSocket({ skipInitialRetune = false } = {}) {
       })
     })
 
+    // Expire silent aircraft even when no further messages arrive.
+    const pruneTimer = setInterval(() => {
+      setAdsbAircraft((prev) => pruneAdsbAircraft(prev, Date.now()))
+    }, ADSB_PRUNE_INTERVAL_MS)
+
     return () => {
+      clearInterval(pruneTimer)
       socket.off('connect')
       socket.off('disconnect')
       socket.off('scan_result')

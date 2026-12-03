@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PREDICTION_HORIZON_SEC } from '../utils/pathPrediction.js'
 
 /**
  * Glass cockpit reasoning column with a manual Analyse path with LLM button.
@@ -6,16 +7,19 @@ import { useEffect, useRef, useState } from 'react'
  *
  * This component owns ALL request state for the manual LLM trajectory
  * analysis. It is only ever mounted by PathPredictionPanel in State 3
- * (a selected aircraft with 2+ trail fixes), so the trigger button is
- * effectively always present when this component renders.
+ * (a selected aircraft with 2+ trail fixes). The trigger is available in
+ * idle, error and expired result states, and disabled while loading.
  *
  * Four states:
  *   1. idle    — button enabled, inviting the click.
- *   2. loading — button replaced by a two-stage message: "ANALYSING…"
+ *   2. loading — button disabled with a two-stage message: "ANALYSING…"
  *      for the first 10 s, then "ANALYSING — SERVER BUSY…" past 10 s.
  *   3. result  — verdict headline, confidence word (colour-coded), notes.
- *   4. error   — one of three user-facing messages, mapped from the
+ *      After PREDICTION_HORIZON_SEC, retain a dimmed, expired result and
+ *      offer the button again.
+ *   4. error   — a user-facing message, mapped from the
  *      structured cause the fetch wrapper attaches (see ERROR_MESSAGES).
+ *      The button allows an immediate retry, clearing the error on click.
  *
  * Lifecycle guards (the sharp edges of this state machine):
  *   a. Reset to idle during render whenever the selected ICAO changes,
@@ -26,7 +30,8 @@ import { useEffect, useRef, useState } from 'react'
  *      the request's captured ICAO is compared against a ref updated in
  *      an effect before the selection-change abort effect.
  *   d. No setState after unmount: a mounted ref is checked before every
- *      state transition in the async continuation.
+ *      state transition in the async continuation and expiry timeout.
+ *      The expiry timeout is cleared when leaving its result or unmounting.
  *
  * Passive receive display only — the endpoint performs inference over
  * already-received ADS-B data; no TX capability of any kind.
@@ -51,7 +56,8 @@ import { useEffect, useRef, useState } from 'react'
  * @param {number} trailLength - Number of trail fixes the vector was
  *   derived from
  * @param {Function} [onResult] - Receive the guarded click-time path and
- *   clamped confidence on success, or null on a request failure
+ *   clamped confidence and shared result receivedAt on each success, or
+ *   null on each request failure, including a failed retry
  */
 
 // Milliseconds before the loading message escalates to the "server busy"
@@ -178,7 +184,7 @@ export default function LlmReasoningPanel({
   }
 
   // Guard (d): no setState after unmount. Flipped false by the unmount
-  // cleanup below and checked before every async state transition.
+  // cleanup below and checked before async and expiry state transitions.
   const mountedRef = useRef(true)
   // Guard (b): the in-flight request's controller, so a new selection or
   // an unmount can abort it.
@@ -218,7 +224,22 @@ export default function LlmReasoningPanel({
     return () => clearTimeout(timer)
   }, [state.status])
 
-  // Analyse a click-time snapshot; notify the parent only while guards pass.
+  // Expiry follows the parent's path lifetime, measured from the shared result time.
+  useEffect(() => {
+    if (state.status !== 'result') return undefined
+    const resultTime = state.receivedAt
+    const remainingMs = Math.max(0, resultTime + PREDICTION_HORIZON_SEC * 1000 - Date.now())
+    const timer = setTimeout(() => {
+      if (!mountedRef.current) return
+      setState((prev) => prev.status === 'result' && prev.receivedAt === resultTime
+        ? { ...prev, expired: true }
+        : prev)
+    }, remainingMs)
+    return () => clearTimeout(timer)
+  }, [state.status, state.receivedAt])
+
+  // Analyse or retry a click-time snapshot, replacing prior result/error state.
+  // Notify the parent only while selection and lifecycle guards pass.
   const handleClick = () => {
     const controller = new AbortController()
     abortRef.current = controller
@@ -262,6 +283,7 @@ export default function LlmReasoningPanel({
         const confidence = ['high', 'medium', 'low'].includes(body.confidence)
           ? body.confidence
           : 'low'
+        const receivedAt = Date.now()
         onResult?.({
           icao: requestIcao,
           confidence,
@@ -270,10 +292,12 @@ export default function LlmReasoningPanel({
             bearing_deg: payload.projected_bearing_deg,
             range_nm: payload.projected_range_nm,
           },
-          receivedAt: Date.now(),
+          receivedAt,
         })
         setState({
           status: 'result',
+          receivedAt,
+          expired: false,
           verdict: String(body.verdict ?? ''),
           confidence,
           notes: String(body.notes ?? ''),
@@ -294,7 +318,8 @@ export default function LlmReasoningPanel({
 
   return (
     <div className="radar-prediction-llm" data-testid="radar-prediction-llm">
-      {state.status === 'idle' && (
+      {(state.status === 'idle' || state.status === 'error'
+        || (state.status === 'result' && state.expired)) && (
         <div className="radar-prediction-llm-idle">
           <button
             type="button"
@@ -320,7 +345,8 @@ export default function LlmReasoningPanel({
         </div>
       )}
       {state.status === 'result' && (
-        <div className="radar-prediction-llm-result">
+        <div className={`radar-prediction-llm-result${state.expired ? ' radar-prediction-llm-result-expired' : ''}`}>
+          {state.expired && <span className="radar-prediction-llm-expired-label">Expired</span>}
           <div className="radar-prediction-llm-verdict">{state.verdict}</div>
           <div
             className={`radar-prediction-llm-confidence radar-prediction-llm-confidence-${state.confidence}`}

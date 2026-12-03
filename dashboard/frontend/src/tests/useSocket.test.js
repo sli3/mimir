@@ -5,7 +5,7 @@ vi.mock('socket.io-client', () => ({
   io: vi.fn(),
 }))
 
-import { useSocket } from '../hooks/useSocket.js'
+import { useSocket, ADSB_AIRCRAFT_CUTOFF_MS, ADSB_PRUNE_INTERVAL_MS } from '../hooks/useSocket.js'
 import { mergeAircraftRecord } from '../utils/mergeAircraftRecord.js'
 import { io } from 'socket.io-client'
 
@@ -685,6 +685,77 @@ describe('useSocket', () => {
 
       expect(result.current.adsbAircraft['SILENT']).toBeUndefined()
       expect(result.current.adsbAircraft['ACTIVE']).toBeDefined()
+    })
+
+    it('prunes a silent aircraft on an interval without further messages, retaining its history', () => {
+      vi.useFakeTimers()
+      const { result, unmount } = renderHook(() => useSocket())
+      act(() => eventHandlers['adsb_aircraft'][0]({ ...FULL_FRAME }))
+      const history = result.current.adsbAircraftHistory
+
+      // Move the clock without running timers, then allow the next prune tick.
+      vi.setSystemTime(Date.now() + ADSB_AIRCRAFT_CUTOFF_MS + 1)
+      expect(result.current.adsbAircraft['ABCDEF']).toBeDefined()
+      act(() => vi.advanceTimersByTime(ADSB_PRUNE_INTERVAL_MS))
+
+      expect(result.current.adsbAircraft).toEqual({})
+      expect(result.current.adsbAircraftHistory).toBe(history)
+      expect(history[0].callsign).toBe('JST681')
+      unmount()
+    })
+
+    it('keeps an aircraft receiving fresh messages beyond the original cutoff', () => {
+      vi.useFakeTimers()
+      const { result, unmount } = renderHook(() => useSocket())
+      const handler = eventHandlers['adsb_aircraft'][0]
+      act(() => handler({ ...FULL_FRAME }))
+      act(() => vi.advanceTimersByTime(ADSB_AIRCRAFT_CUTOFF_MS - ADSB_PRUNE_INTERVAL_MS))
+      const refreshedAt = Date.now()
+      act(() => handler({ ...FULL_FRAME, callsign: null }))
+      act(() => vi.advanceTimersByTime(ADSB_PRUNE_INTERVAL_MS * 2))
+
+      expect(result.current.adsbAircraft['ABCDEF'].receivedAt).toBe(refreshedAt)
+      expect(result.current.adsbAircraft['ABCDEF'].callsign).toBe('JST681')
+      unmount()
+    })
+
+    it('preserves the aircraft map reference on prune ticks before expiry', () => {
+      vi.useFakeTimers()
+      const { result, unmount } = renderHook(() => useSocket())
+      const empty = result.current.adsbAircraft
+      act(() => vi.advanceTimersByTime(ADSB_PRUNE_INTERVAL_MS))
+      expect(result.current.adsbAircraft).toBe(empty)
+
+      act(() => eventHandlers['adsb_aircraft'][0]({ ...FULL_FRAME }))
+      const aircraft = result.current.adsbAircraft
+      act(() => vi.advanceTimersByTime(ADSB_AIRCRAFT_CUTOFF_MS - ADSB_PRUNE_INTERVAL_MS))
+      expect(result.current.adsbAircraft).toBe(aircraft)
+      // The strict cutoff removes records exactly at the boundary too.
+      act(() => vi.advanceTimersByTime(ADSB_PRUNE_INTERVAL_MS))
+      expect(result.current.adsbAircraft).toEqual({})
+      unmount()
+    })
+
+    it('uses the same strict cutoff boundary when a message triggers pruning', () => {
+      vi.useFakeTimers()
+      const { result, unmount } = renderHook(() => useSocket())
+      const handler = eventHandlers['adsb_aircraft'][0]
+      act(() => handler({ ...FULL_FRAME, icao: 'SILENT' }))
+      vi.setSystemTime(Date.now() + ADSB_AIRCRAFT_CUTOFF_MS)
+      act(() => handler({ ...FULL_FRAME, icao: 'ACTIVE' }))
+      expect(result.current.adsbAircraft['SILENT']).toBeUndefined()
+      expect(result.current.adsbAircraft['ACTIVE']).toBeDefined()
+      unmount()
+    })
+
+    it('clears the pruning interval on unmount', () => {
+      vi.useFakeTimers()
+      const timersBefore = vi.getTimerCount()
+      const { unmount } = renderHook(() => useSocket())
+      expect(vi.getTimerCount()).toBe(timersBefore + 1)
+      unmount()
+      expect(vi.getTimerCount()).toBe(timersBefore)
+      expect(mockSocket.disconnect).toHaveBeenCalledTimes(1)
     })
 
     it('adsb_aircraft bearing_deg / delta_r_deg_per_sec / range_nm survive a subsequent position-less frame', () => {
