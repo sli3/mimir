@@ -250,6 +250,89 @@ class TestHackRFLifecycle:
         assert receiver._rx is None
         assert not receiver.is_open
 
+    def test_context_manager_interrupted_settle_closes(
+        self, mock_soapy: MagicMock,
+    ) -> None:
+        """Context entry releases the idle stream before propagating Ctrl+C."""
+        receiver = HackRFReceiver()
+        mock_device = mock_soapy.Device.return_value
+        stream = mock_device.setupStream.return_value
+        with (
+            patch.dict(sys.modules, {"SoapySDR": mock_soapy}),
+            patch(
+                "core.device.hackrf_rx.time.sleep", side_effect=KeyboardInterrupt,
+            ),
+        ):
+            with pytest.raises(KeyboardInterrupt):
+                with receiver:
+                    pass
+
+        mock_device.activateStream.assert_not_called()
+        mock_device.deactivateStream.assert_called_once_with(stream)
+        mock_device.closeStream.assert_called_once_with(stream)
+        assert receiver._stream is None
+        assert receiver._device is None
+        assert receiver._rx is None
+        assert not receiver.is_open
+
+    def test_context_manager_stream_setup_failure_closes(
+        self, mock_soapy: MagicMock,
+    ) -> None:
+        """Context entry releases the device when stream setup fails."""
+        receiver = HackRFReceiver()
+        mock_device = mock_soapy.Device.return_value
+        mock_device.setupStream.side_effect = RuntimeError("stream setup failed")
+        with patch.dict(sys.modules, {"SoapySDR": mock_soapy}):
+            with pytest.raises(RuntimeError, match="stream setup failed"):
+                with receiver:
+                    pass
+
+        mock_device.activateStream.assert_not_called()
+        mock_device.deactivateStream.assert_not_called()
+        mock_device.closeStream.assert_not_called()
+        assert receiver._stream is None
+        assert receiver._device is None
+        assert receiver._rx is None
+        assert not receiver.is_open
+
+    def test_context_manager_missing_device_stays_closed(
+        self, mock_soapy: MagicMock,
+    ) -> None:
+        """Context entry propagates absent-device errors without construction."""
+        receiver = HackRFReceiver()
+        mock_soapy.Device.enumerate.return_value = []
+        with patch.dict(sys.modules, {"SoapySDR": mock_soapy}):
+            with pytest.raises(RuntimeError, match="No HackRF device found"):
+                with receiver:
+                    pass
+
+        mock_soapy.Device.assert_not_called()
+        assert receiver._stream is None
+        assert receiver._device is None
+        assert receiver._rx is None
+        assert not receiver.is_open
+
+    def test_context_manager_cleanup_failure_preserves_open_error(
+        self, mock_soapy: MagicMock, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Log cleanup failures while propagating the original open error."""
+        receiver = HackRFReceiver()
+        original_error = RuntimeError("stream setup failed")
+        mock_soapy.Device.return_value.setupStream.side_effect = original_error
+        with (
+            patch.dict(sys.modules, {"SoapySDR": mock_soapy}),
+            patch.object(
+                receiver, "close", side_effect=RuntimeError("cleanup failed"),
+            ) as mock_close,
+        ):
+            with pytest.raises(RuntimeError) as exc_info:
+                with receiver:
+                    pass
+
+        assert exc_info.value is original_error
+        mock_close.assert_called_once_with()
+        assert "cleanup failed" in caplog.text
+
     def test_configuration_failure_can_be_closed(
         self, mock_soapy: MagicMock,
     ) -> None:

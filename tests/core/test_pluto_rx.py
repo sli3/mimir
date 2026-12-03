@@ -408,6 +408,43 @@ class TestPlutoReceiver:
             assert isinstance(receiver._device, MagicMock)
         assert not receiver.is_open
 
+    def test_context_manager_stream_setup_failure_closes(self) -> None:
+        """Context entry releases the device when stream setup fails."""
+        self.mock_device.setupStream.side_effect = RuntimeError("simulated")
+        receiver = PlutoReceiver()
+        with pytest.raises(RuntimeError, match="simulated"):
+            with receiver:
+                pass
+
+        self.mock_device.activateStream.assert_not_called()
+        self.mock_device.deactivateStream.assert_not_called()
+        self.mock_device.closeStream.assert_not_called()
+        assert receiver._device is None
+        assert receiver._stream is None
+        assert receiver._uri is None
+        assert receiver._rx is None
+        assert not receiver.is_open
+
+    def test_context_manager_interrupted_settle_closes(self) -> None:
+        """Context entry releases the idle stream before propagating Ctrl+C."""
+        receiver = PlutoReceiver()
+        stream = self.mock_device.setupStream.return_value
+        with patch(
+            "core.device.pluto_rx.time.sleep", side_effect=KeyboardInterrupt,
+        ):
+            with pytest.raises(KeyboardInterrupt):
+                with receiver:
+                    pass
+
+        self.mock_device.activateStream.assert_not_called()
+        self.mock_device.deactivateStream.assert_called_once_with(stream)
+        self.mock_device.closeStream.assert_called_once_with(stream)
+        assert receiver._device is None
+        assert receiver._stream is None
+        assert receiver._uri is None
+        assert receiver._rx is None
+        assert not receiver.is_open
+
     def test_open_partial_failure_does_not_leak_device(self):
         """If setupStream raises mid-open(), close() releases the device."""
         self.mock_device.setupStream.side_effect = RuntimeError("simulated")

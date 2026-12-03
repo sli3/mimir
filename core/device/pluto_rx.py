@@ -382,7 +382,20 @@ class PlutoReceiver(DeviceBase):
             logger.info("ADALM-PLUTO closed.")
 
     def __enter__(self) -> "PlutoReceiver":
-        self.open()
+        """Open the receiver, closing any partly opened device on failure.
+
+        Failures from open(), including interrupts, trigger close() before
+        the original exception propagates. Log cleanup errors without
+        replacing the original exception.
+        """
+        try:
+            self.open()
+        except BaseException:
+            try:
+                self.close()
+            except Exception:
+                logger.exception("Error cleaning up failed ADALM-PLUTO open")
+            raise
         return self
 
     # ── Receive operations ─────────────────────────────────────────────
