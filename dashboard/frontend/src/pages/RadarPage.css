@@ -46,7 +46,7 @@
   background: var(--surface-1);
 }
 
-/* The scope card may shrink within its track; the detail column keeps its width. */
+/* The scope shares a row with stacked aircraft and prediction cards. */
 .radar-shell .radar-scope-container {
   display: grid;
   grid-template-columns: minmax(0, 2.25fr) minmax(360px, 1fr);
@@ -57,6 +57,13 @@
 
 .radar-shell .radar-scope-card { min-width: 0; }
 
+.radar-shell .radar-side-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
 .radar-shell .radar-scope-panel {
   display: flex;
   flex: 1;
@@ -64,8 +71,8 @@
   min-height: 0;
 }
 
-/* Width determines the 3:2 plot height, independent of the stretched grid row.
-   Minimum heights still keep the scope usable at the narrow breakpoints. */
+/* Scrolling layouts keep a 3:2 plot and a usable minimum height.
+   The desktop viewport rule releases both so the SVG fits the available box. */
 .radar-shell .radar-scope-plot {
   position: relative;
   min-height: 360px;
@@ -220,19 +227,15 @@
 
 .radar-shell .radar-detail-value { font-size: 18px; overflow-wrap: anywhere; }
 
-/* Prediction summary and reasoning share a row, then stack on narrow screens. */
-.radar-shell .radar-prediction-card {
-  margin: var(--space-4) var(--space-6) var(--space-6);
-}
-
+/* Prediction summary and reasoning stack inside the side column at every size. */
 .radar-shell .radar-prediction-panel {
   min-height: 144px;
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
-.radar-shell .radar-prediction-main {
+.radar-shell .radar-side-column .radar-prediction-main {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   min-width: 0;
 }
@@ -321,13 +324,13 @@
   font-size: var(--fs-label);
 }
 
-.radar-shell .radar-prediction-reasoning {
+.radar-shell .radar-side-column .radar-prediction-reasoning {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding-left: var(--space-6);
-  border-left: 1px solid var(--line);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
 }
 
 .radar-shell .radar-prediction-llm,
@@ -389,18 +392,106 @@
   .radar-shell .radar-blip-ping { animation: none; display: none; }
 }
 
+/* Desktop cards fit the viewport; the contact list yields to natural-height
+   selected details. Near 720px only, those details also gain a scroll cap. */
+@media (min-width: 901px) and (min-height: 720px) {
+  .radar-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .radar-shell > .radar-header { flex-shrink: 0; }
+
+  .radar-shell .radar-scope-container {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    padding-bottom: var(--space-6);
+  }
+
+  .radar-shell .radar-scope-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .radar-shell .radar-scope-panel {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .radar-shell .radar-scope-plot {
+    flex: 1 1 0;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+
+  .radar-shell .radar-side-column {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Allocate remaining space independently of the contact count; the list
+     shrinks around the natural-height selected card and scrolls internally. */
+  .radar-shell .radar-side-column .radar-detail-panel {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .radar-shell .radar-detail-list-card {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .radar-shell .radar-detail-list-header { flex-shrink: 0; }
+
+  .radar-shell .radar-detail-list {
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  /* Keep a compact empty state without capping populated details. */
+  .radar-shell .radar-detail-pinned,
+  .radar-shell .radar-detail-pinned-placeholder { min-height: 200px; }
+
+  /* Preserve Prediction's capped allocation so its scrollable body remains
+     reachable even when the neighbouring contact list contains many rows. */
+  .radar-shell .radar-prediction-card {
+    flex: 0 0 auto;
+    min-height: 0;
+    /* Allow for the full selected identity and field grid, list headers,
+       a list row and both gaps before allocating space to Prediction. */
+    max-height: min(45%, calc(100% - 460px));
+  }
+
+  .radar-shell .radar-prediction-panel {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* At the shortest desktop heights, scroll selected details internally
+     and reduce Prediction's reservation to match the capped body. */
+  @media (max-height: 759px) {
+    .radar-shell .radar-detail-pinned {
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    .radar-shell .radar-prediction-card {
+      max-height: min(45%, calc(100% - 400px));
+    }
+  }
+}
+
 @media (max-width: 900px) {
   .radar-shell .radar-header { padding: var(--space-3); }
   .radar-shell .radar-scope-container {
     grid-template-columns: minmax(0, 1fr);
     padding: 0 var(--space-3);
-  }
-  .radar-shell .radar-prediction-card { margin: var(--space-4) var(--space-3); }
-  .radar-shell .radar-prediction-main { grid-template-columns: minmax(0, 1fr); }
-  .radar-shell .radar-prediction-reasoning {
-    padding: var(--space-4) 0 0;
-    border-left: 0;
-    border-top: 1px solid var(--line);
   }
 }
 

@@ -57,6 +57,23 @@ describe('RadarPage', () => {
     expect(screen.getAllByText('TEST1').length).toBe(2)
   })
 
+  it('stacks Prediction after Selected aircraft in the side column beside the scope', () => {
+    useSocket.mockReturnValue(makeMock())
+    render(<RadarPage />)
+    const sideColumn = screen.getByTestId('radar-side-column')
+    const predictionCard = screen.getByRole('heading', { name: 'Prediction' }).closest('section')
+    const selectedCard = screen.getByTestId('radar-detail-pinned').closest('section')
+    const scopeCard = screen.getByRole('heading', { name: 'Scope' }).closest('section')
+
+    // The detail panel groups its two cards; Prediction follows that group.
+    expect(within(sideColumn).getByRole('heading', { name: 'In range' })).toBeInTheDocument()
+    expect(sideColumn).toContainElement(selectedCard)
+    expect(predictionCard.parentElement).toBe(sideColumn)
+    expect(selectedCard.compareDocumentPosition(predictionCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(scopeCard.parentElement).toBe(sideColumn.parentElement)
+    expect(sideColumn).not.toContainElement(scopeCard)
+  })
+
   it('updates the header count on tuning changes while retaining the same aircraft data', () => {
     const adsbAircraft = {
       ABC123: { icao: 'ABC123', callsign: 'TEST1', bearing_deg: 45, range_nm: 10 },

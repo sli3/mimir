@@ -14,7 +14,8 @@ import './RadarPage.css'
 const MAX_RANGE_NM = 40
 
 /**
- * Render the glass cockpit radar page with scope, contact and prediction cards.
+ * Render a viewport-filling scope beside stacked contact and prediction cards.
+ * Narrow or short windows retain a scrolling layout.
  * Owns selection, shared trail history and expiring LLM-approved paths.
  * Both stat tiles use the scope's frequency gate; contact filtering stays
  * shared through isValidContact().
@@ -128,26 +129,28 @@ export default function RadarPage() {
             llmPrediction={llmPrediction}
           />
         </section>
-        <AircraftDetailPanel
-          adsbAircraft={adsbAircraft}
-          maxRangeNm={MAX_RANGE_NM}
-          selectedIcao={selectedIcao}
-          onSelectAircraft={handleSelectAircraft}
-        />
-      </div>
-      <section className="gc-card radar-prediction-card">
-        <div className="gc-card-header">
-          <h2 className="gc-card-title">Prediction</h2>
-          <span className="gc-meta">Next {PREDICTION_HORIZON_SEC} s</span>
+        <div className="radar-side-column" data-testid="radar-side-column">
+          <AircraftDetailPanel
+            adsbAircraft={adsbAircraft}
+            maxRangeNm={MAX_RANGE_NM}
+            selectedIcao={selectedIcao}
+            onSelectAircraft={handleSelectAircraft}
+          />
+          <section className="gc-card radar-prediction-card">
+            <div className="gc-card-header">
+              <h2 className="gc-card-title">Prediction</h2>
+              <span className="gc-meta">Next {PREDICTION_HORIZON_SEC} s</span>
+            </div>
+            <PathPredictionPanel
+              adsbAircraft={adsbAircraft}
+              selectedIcao={selectedIcao}
+              trailsRef={trailsRef}
+              maxRangeNm={MAX_RANGE_NM}
+              onLlmResult={handleLlmResult}
+            />
+          </section>
         </div>
-        <PathPredictionPanel
-          adsbAircraft={adsbAircraft}
-          selectedIcao={selectedIcao}
-          trailsRef={trailsRef}
-          maxRangeNm={MAX_RANGE_NM}
-          onLlmResult={handleLlmResult}
-        />
-      </section>
+      </div>
     </div>
   )
 }
