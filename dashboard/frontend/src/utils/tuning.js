@@ -1,5 +1,8 @@
 // Tuned-band helpers, moved out of App.jsx unchanged.
 
+export const ADSB_CENTRE_HZ = 1_090_000_000
+export const ADSB_TUNED_MARGIN_HZ = 2_000_000
+
 /** Check whether the current focus frequency is tuned to a specific band.
  *  Returns true when freq is within margin of target. Default margin is
  *  2 MHz (suitable for most bands). AIS uses a tighter 100 kHz margin
@@ -31,12 +34,11 @@ export function isAisTuned(freq) {
   return isTuned(freq, 162000000, 100000)
 }
 
-/** ADS-B at 1090 MHz uses the default 2 MHz margin. Unlike ACARS/AIS, ADS-B
- *  intentionally keeps the wide default so the sub-panel stays visible across
- *  the broader tuning neighbourhood. No explicit margin argument is passed,
- *  preserving the existing isTuned() default behaviour (2_000_000 Hz).
+/** ADS-B at 1090 MHz uses a 2 MHz margin matching the decoder's tuned rule:
+ *  AU_ADSB_FREQUENCY_HZ and FREQ_TOLERANCE_HZ in modules/adsb/constants.py.
+ *  This is distinct from the 100 kHz focus tolerance in utils/frequency.js.
  *  @param {number|null} freq - current focus frequency in Hz
  *  @returns {boolean} */
 export function isAdsbTuned(freq) {
-  return isTuned(freq, 1090000000)
+  return isTuned(freq, ADSB_CENTRE_HZ, ADSB_TUNED_MARGIN_HZ)
 }

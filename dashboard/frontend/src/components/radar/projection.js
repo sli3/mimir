@@ -1,3 +1,5 @@
+import { isAdsbTuned } from '../../utils/tuning.js'
+
 /**
  * Project a (bearing, range) pair from the local receiver position to a
  * pixel coordinate inside a square PPI scope.
@@ -38,13 +40,13 @@ export function isWithinRange(rangeNm, maxRangeNm) {
 }
 
 /**
- * Check whether a truthy frequency is within 2 MHz of the ADS-B centre.
+ * Delegate the ADS-B tuned check to the shared dashboard and decoder rule.
  *
  * @param {number|null|undefined} freqHz - Focused frequency in Hz
  * @returns {boolean}
  */
 export function isAdsbFrequency(freqHz) {
-  return Boolean(freqHz && Math.abs(freqHz - 1_090_000_000) <= 2_000_000)
+  return isAdsbTuned(freqHz)
 }
 
 /**
