@@ -47,18 +47,12 @@ pm's file writes (Edit, Write, MultiEdit, NotebookEdit), and nothing else:
   * .session-memos/: new Markdown files only, never an overwrite;
   * README.md and docs/**/*.md (not docs/au-legal-reference.md): targeted
     Edit calls, with Write only to create a new file under docs/;
-  * its vault folder, VAULT_PM_DIR (~/Repository/Vault/Projects/Mimir, outside
-    the repo): Markdown notes only, new notes with Write and existing notes
-    with targeted Edit, checked on the resolved path so a symlink cannot lead
-    out. If the folder does not exist, every vault write is blocked.
-    pm may also list that folder with plain `ls` (flags -1, -l, -t only),
-    because Claude Code no longer has a Glob tool.
-    pm may also list that folder with plain `ls` (flags -1, -l, -t only),
-    because Claude Code no longer has a Glob tool.
   * the agentic library, LIBRARY_PM_DIR (~/Repository/agentic-library, outside
-    the repo): the same rules as the vault folder (Markdown only, Write for new
-    notes, targeted Edit for existing ones, plain ls), and never inside its
-    .git folder.
+    the repo): Markdown notes only, new notes with Write and existing notes
+    with targeted Edit, never inside its .git folder, checked on the resolved
+    path so a symlink cannot lead out. If the folder does not exist, every
+    library write is blocked. pm may also list the library with plain `ls`
+    (flags -1, -l, -t only), because Claude Code no longer has a Glob tool.
 
 Commits: pm commits on its own at the end of a build, but only with -m
 messages, only what it staged by explicit path, and never a guard-rail file
@@ -105,16 +99,15 @@ ALLOWED_MODEL_OVERRIDES = {
 
 # pm's write targets. Docs (README.md and docs/**/*.md): targeted Edit on an
 # existing file; Write only to create a new file under docs/. Memos: new files only.
-# Vault notes: Markdown in VAULT_PM_DIR, new files with Write, existing ones with
-# targeted Edit.
+# Library notes: Markdown in LIBRARY_PM_DIR, new files with Write, existing ones
+# with targeted Edit, never inside its .git folder.
 README = "README.md"
 DOCS_DIR = "docs/"
 LEGAL_REFERENCE = "docs/au-legal-reference.md"
 MEMO_DIR = ".session-memos/"
-# Built from the home directory, so no user name is hard-coded (the repo is public).
-VAULT_PM_DIR = Path.home() / "Repository/Vault/Projects/Mimir"
 # Prin's agentic library repo (outside this repo): pm reads it and writes Markdown
-# there under the same rules as the vault. Never inside its .git folder.
+# notes there. Built from the home directory, so no user name is hard-coded (the
+# repo is public).
 LIBRARY_PM_DIR = Path.home() / "Repository/agentic-library"
 
 # Git. Global options that take a separate value, so the subcommand after them
@@ -840,29 +833,14 @@ def project_relative(raw_path: str, project_dir: Path) -> str | None:
         return None
 
 
-def vault_relative(raw_path: str) -> str | None:
-    """Return an absolute path relative to pm's vault folder, or None if outside it.
-
-    A relative path is never a vault path: it belongs to the project. If
-    VAULT_PM_DIR does not exist, every path is outside it (fail closed). The
-    path is resolved first, so a symlink in the vault that points out of it
-    counts as outside.
-    """
-    path = Path(raw_path)
-    if not path.is_absolute() or not VAULT_PM_DIR.exists():
-        return None
-    try:
-        return path.resolve().relative_to(VAULT_PM_DIR.resolve()).as_posix()
-    except ValueError:
-        return None
-
-
 def library_relative(raw_path: str) -> str | None:
     """Return an absolute path relative to LIBRARY_PM_DIR, or None if outside it.
 
-    Same rules as vault_relative (absolute paths only, resolved first, fail
-    closed if the folder is missing). Anything in the library's .git folder
-    counts as outside, so pm can never touch its git internals.
+    A relative path is never a library path: it belongs to the project. If
+    LIBRARY_PM_DIR does not exist, every path is outside it (fail closed). The
+    path is resolved first, so a symlink in the library that points out of it
+    counts as outside. Anything in the library's .git folder counts as outside
+    too, so pm can never touch its git internals.
     """
     path = Path(raw_path)
     if not path.is_absolute() or not LIBRARY_PM_DIR.exists():
@@ -894,7 +872,7 @@ def targeted_edit_problem(tool_input: dict, path: Path, label: str) -> str | Non
 
     A targeted Edit has a non-empty old_string, no replace_all, and an
     old_string that matches exactly once in the file's current text. label
-    names the file in the reason. Shared by pm's doc and vault rules.
+    names the file in the reason. Shared by pm's doc and library rules.
     """
     old = tool_input.get("old_string", "")
     if not old:
@@ -933,15 +911,12 @@ def check_file_tool(agent: str, tool: str, tool_input: dict, project_dir: Path) 
         return
 
     if agent == PM:
-        vrel = vault_relative(raw)
-        label = "vault"
-        if vrel is None:
-            vrel = library_relative(raw)
-            label = "library"
+        vrel = library_relative(raw)
+        label = "library"
         if vrel is not None:
-            # pm's vault folder or the agentic library: Markdown notes only, new
-            # ones with Write, existing ones with targeted Edit, both checked on
-            # the resolved path.
+            # The agentic library: Markdown notes only, new ones with Write,
+            # existing ones with targeted Edit, both checked on the resolved
+            # path, never inside its .git folder.
             if tool not in ("Edit", "Write"):
                 block(f"pm may use only Edit or Write in its {label} folder, not {tool}")
             if not vrel.endswith(".md"):
@@ -958,7 +933,7 @@ def check_file_tool(agent: str, tool: str, tool_input: dict, project_dir: Path) 
                 block(reason)
             return
         if rel is None:
-            block("pm may only write inside .session-memos/, README.md, docs/, its vault folder (VAULT_PM_DIR) and the agentic library (LIBRARY_PM_DIR)")
+            block("pm may only write inside .session-memos/, README.md, docs/ and the agentic library (LIBRARY_PM_DIR)")
         if rel.startswith(MEMO_DIR) and tool in ("Edit", "Write"):
             if not rel.endswith(".md"):
                 block("pm may write only Markdown (.md) files in .session-memos/")
@@ -976,7 +951,7 @@ def check_file_tool(agent: str, tool: str, tool_input: dict, project_dir: Path) 
             if reason:
                 block(reason)
             return
-        block(f"pm may not edit {rel}; only .session-memos/, README.md, docs/**/*.md, its vault folder and the agentic library")
+        block(f"pm may not edit {rel}; only .session-memos/, README.md, docs/**/*.md and the agentic library")
 
 
 def names_secret(command: str) -> bool:
@@ -1472,16 +1447,15 @@ def read_path_problem(words: list[str], project_dir: Path) -> str | None:
     return None
 
 
-# The only ls flags pm may use on its vault folder. Each flag word must be one
+# The only ls flags pm may use on the agentic library. Each flag word must be one
 # of these exactly: no -R, -a, combined flags (-la) or long options.
-PM_VAULT_LS_FLAGS = frozenset({"-1", "-l", "-t"})
+PM_LIBRARY_LS_FLAGS = frozenset({"-1", "-l", "-t"})
 
 
-def pm_vault_ls_ok(words: list[str]) -> bool:
-    """True if words is `ls` with only PM_VAULT_LS_FLAGS and at least one path,
-    and every path is absolute and resolves inside VAULT_PM_DIR or
-    LIBRARY_PM_DIR (vault_relative or library_relative is not None). Anything
-    else -> False.
+def pm_library_ls_ok(words: list[str]) -> bool:
+    """True if words is `ls` with only PM_LIBRARY_LS_FLAGS and at least one path,
+    and every path is absolute and resolves inside LIBRARY_PM_DIR
+    (library_relative is not None). Anything else -> False.
 
     A bare `ls` (no path) lists the repo and stays on the normal rule. Paths are
     resolved first, so a symlink or ../ that leads out is refused, the library's
@@ -1492,13 +1466,13 @@ def pm_vault_ls_ok(words: list[str]) -> bool:
     paths = []
     for word in words[1:]:
         if word.startswith("-"):
-            if word not in PM_VAULT_LS_FLAGS:
+            if word not in PM_LIBRARY_LS_FLAGS:
                 return False
         else:
             paths.append(word)
     if not paths:
         return False
-    return all(vault_relative(p) is not None or library_relative(p) is not None for p in paths)
+    return all(library_relative(p) is not None for p in paths)
 
 
 def check_pm_git(segments: list[list[str]], project_dir: Path) -> None:
@@ -1556,8 +1530,8 @@ def check_bash(agent: str, command: str, project_dir: Path) -> None:
         if problem:
             block(f"{agent}: {problem}")
         if words[0] in READ_COMMANDS:
-            # pm may list its vault folder with plain ls; every other read stays inside the project.
-            if agent == PM and words[0] == "ls" and pm_vault_ls_ok(words):
+            # pm may list the agentic library with plain ls; every other read stays inside the project.
+            if agent == PM and words[0] == "ls" and pm_library_ls_ok(words):
                 continue
             problem = read_path_problem(words, project_dir)
             if problem:

@@ -18,7 +18,7 @@ Your write targets, and nothing else:
 - `~/Repository/agentic-library/` — Prin's private second brain, and the
   only place for Mimir notes (it replaces `mimir-wiki` and the Obsidian
   vault). Session and decision notes go under `Mimir/`, following the
-  library's README for folder layout and naming. Read anything; new Markdown
+  library-keeper skill and `Mimir/README.md`. Read anything; new Markdown
   files with Write, existing ones with targeted Edit only, never inside
   `.git/`. Git only in the guard's fixed forms, always with
   `-C /home/sli3/Repository/agentic-library`: `status --short`,

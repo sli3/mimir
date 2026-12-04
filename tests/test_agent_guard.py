@@ -332,7 +332,7 @@ def test_pm_library_writes_blocked(library: Path, tool: str, name: str, extra: d
 
 def test_pm_may_ls_library(library: Path) -> None:
     """pm may list the library with plain ls and the allowed flags."""
-    assert guard.pm_vault_ls_ok(["ls", "-l", str(library)])
+    assert guard.pm_library_ls_ok(["ls", "-l", str(library)])
 
 
 @pytest.mark.parametrize("args", [["-la"], ["-R"], [".git"]])
@@ -340,7 +340,7 @@ def test_pm_library_ls_limits(library: Path, args: list[str]) -> None:
     """Combined or recursive flags, and the library's .git folder, stay refused."""
     words = ["ls"] + [a for a in args if a.startswith("-")]
     words += [str(library / a) for a in args if not a.startswith("-")] or [str(library)]
-    assert not guard.pm_vault_ls_ok(words)
+    assert not guard.pm_library_ls_ok(words)
 
 
 def test_library_missing_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

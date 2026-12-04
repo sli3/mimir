@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 G = os.path.join(HERE, "run_guard.py")  # the hook entry point, as settings.json runs it
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 def run(agent, tool, inp, root=ROOT, home=None):
-    """Run one call through the hook; home, if given, becomes the guard's HOME (vault cases)."""
+    """Run one call through the hook; home, if given, becomes the guard's HOME."""
     data = {"agent_type": agent, "tool_name": tool, "tool_input": inp, "cwd": root}
     env = {**os.environ, "CLAUDE_PROJECT_DIR": root, **({"HOME": home} if home else {})}
     p = subprocess.run([sys.executable, "-I", G], input=json.dumps(data), text=True, capture_output=True,
@@ -31,27 +31,6 @@ MEMO = make_repo([".session-memos/2099-01-01_00-00.md"])
 ENV = make_repo([".env"])
 EMPTY = make_repo([])
 REPOS = (CLEAN, RAIL, TXTEST, MEMO, ENV, EMPTY)
-def make_home(with_mimir):
-    """A throwaway HOME holding a fake vault, so no case ever touches Prin's real one."""
-    h = tempfile.mkdtemp(prefix="guardvault-")
-    vault = os.path.join(h, "Repository", "Vault")
-    os.makedirs(os.path.join(vault, "_system"))
-    os.makedirs(os.path.join(vault, "Projects", "Other"))
-    if with_mimir:
-        sessions = os.path.join(vault, "Projects", "Mimir", "Sessions")
-        os.makedirs(sessions)
-        with open(os.path.join(sessions, "existing.md"), "w") as f:
-            f.write("# Session\n\nrepeat\nrepeat\n")
-        with open(os.path.join(h, "outside.md"), "w") as f:
-            f.write("x\n")
-        os.symlink(os.path.join(h, "outside.md"), os.path.join(sessions, "link.md"))
-        # A folder inside the vault folder that leads out of it (to Projects/Other).
-        os.symlink(os.path.join(vault, "Projects", "Other"), os.path.join(vault, "Projects", "Mimir", "linkdir"))
-    return h
-VHOME = make_home(True)        # vault with a Projects/Mimir folder
-NOVAULT = make_home(False)     # vault with no Projects/Mimir folder
-VAULT = os.path.join(VHOME, "Repository", "Vault", "Projects", "Mimir")
-NOTE = os.path.join(VAULT, "Sessions", "existing.md")
 B = lambda c: ("Bash", {"command": c})
 E = lambda f, **k: ("Edit", {"file_path": f, **k})
 W = lambda f: ("Write", {"file_path": f, "content": "x"})
@@ -451,46 +430,8 @@ cases = [
  ("", B("cp -r da{t,}a /tmp/backup"), True, "R10 main: cp from data (copy over guarded)"),
  ("", B("find . -path './.cl*' -name 'agent_g*' -delete"), True, "R9 main: find -path guard -delete"),
  ("", B("echo hello > notes.txt"), False, "R10 main: redirect outside data (prompt, not guard)"),
- # pm's vault folder; HOME is a temp folder (VHOME / NOVAULT), never Prin's real vault
- ("pm", W(VAULT + "/Sessions/2099-01-01 build.md"), False, "V pm: Write new note in Sessions/", ROOT, VHOME),
- ("pm", W(NOTE), True, "V pm: Write over an existing note", ROOT, VHOME),
- ("pm", W(VAULT + "/Sessions/link.md"), True, "V pm: Write through a symlink to a file outside", ROOT, VHOME),
- ("pm", E(NOTE, old_string="# Session", new_string="# Session 1"), False, "V pm: targeted Edit", ROOT, VHOME),
- ("pm", E(NOTE, old_string="", new_string="x"), True, "V pm: Edit with empty old_string", ROOT, VHOME),
- ("pm", E(NOTE, old_string="# Session", new_string="x", replace_all=True), True, "V pm: Edit replace_all", ROOT, VHOME),
- ("pm", E(NOTE, old_string="repeat", new_string="x"), True, "V pm: Edit non-unique old_string", ROOT, VHOME),
- ("pm", E(VAULT + "/Sessions/missing.md", old_string="a", new_string="b"), True, "V pm: Edit a note that does not exist", ROOT, VHOME),
- ("pm", ("MultiEdit", {"file_path": NOTE, "edits": [{"old_string": "# Session", "new_string": "x"}]}), True, "V pm: MultiEdit", ROOT, VHOME),
- ("pm", ("NotebookEdit", {"notebook_path": VAULT + "/Sessions/n.ipynb", "new_source": "x"}), True, "V pm: NotebookEdit", ROOT, VHOME),
- ("pm", W(VAULT + "/Sessions/notes.txt"), True, "V pm: non-.md file", ROOT, VHOME),
- ("pm", W(VHOME + "/Repository/Vault/_system/x.md"), True, "V pm: Vault/_system/", ROOT, VHOME),
- ("pm", W(VHOME + "/Repository/Vault/Projects/Other/x.md"), True, "V pm: Vault/Projects/Other/", ROOT, VHOME),
- ("pm", W(VAULT + "/Sessions/../../Other/x.md"), True, "V pm: ../ escape out of the vault folder", ROOT, VHOME),
- ("pm", W(VHOME + "/notes.md"), True, "V pm: elsewhere outside the repo", ROOT, VHOME),
- ("pm", W(NOVAULT + "/Repository/Vault/Projects/Mimir/Sessions/x.md"), True, "V pm: vault folder missing", ROOT, NOVAULT),
- ("code-writer", W(VAULT + "/Sessions/x.md"), True, "V code-writer: vault", ROOT, VHOME),
- ("plan-reviewer", W(VAULT + "/Sessions/x.md"), True, "V plan-reviewer: vault", ROOT, VHOME),
- ("deep-bug-hunter", W(VAULT + "/Sessions/x.md"), True, "V dbh: vault", ROOT, VHOME),
- # pm may list its vault folder with plain ls (-1, -l, -t only); Claude Code no longer has Glob
- ("pm", B("ls " + VAULT), False, "VL pm: ls vault folder", ROOT, VHOME),
- ("pm", B("ls " + VAULT + "/Sessions"), False, "VL pm: ls Sessions/", ROOT, VHOME),
- ("pm", B("ls -1 " + VAULT + "/Sessions"), False, "VL pm: ls -1 Sessions/", ROOT, VHOME),
- ("pm", B("ls -l -t " + VAULT + "/Sessions"), False, "VL pm: ls -l -t Sessions/", ROOT, VHOME),
- ("pm", B("ls -R " + VAULT), True, "VL pm: ls -R refused", ROOT, VHOME),
- ("pm", B("ls -a " + VAULT), True, "VL pm: ls -a refused", ROOT, VHOME),
- ("pm", B("ls -la " + VAULT), True, "VL pm: ls -la refused", ROOT, VHOME),
- ("pm", B("ls " + VHOME + "/Repository/Vault/_system"), True, "VL pm: ls Vault/_system/", ROOT, VHOME),
- ("pm", B("ls " + VHOME + "/Repository/Vault/Projects/Other"), True, "VL pm: ls Vault/Projects/Other/", ROOT, VHOME),
- ("pm", B("ls " + VAULT + "/../Other"), True, "VL pm: ls ../ escape out of the vault folder", ROOT, VHOME),
- ("pm", B("ls " + VAULT + " " + VHOME), True, "VL pm: ls with one path outside", ROOT, VHOME),
- ("pm", B("ls " + VAULT + "/linkdir"), True, "VL pm: ls through a symlinked folder that leads out", ROOT, VHOME),
- ("pm", B("cat " + NOTE), True, "VL pm: cat a vault note still refused", ROOT, VHOME),
- ("pm", B("grep x " + NOTE), True, "VL pm: grep a vault note still refused", ROOT, VHOME),
- ("pm", B("ls " + NOVAULT + "/Repository/Vault/Projects/Mimir"), True, "VL pm: ls with vault folder missing", ROOT, NOVAULT),
- ("plan-reviewer", B("ls " + VAULT), True, "VL plan-reviewer: ls vault refused", ROOT, VHOME),
- ("deep-bug-hunter", B("ls " + VAULT), True, "VL dbh: ls vault refused", ROOT, VHOME),
- ("pm", B("ls"), False, "VL pm: plain ls in the repo still allowed", ROOT, VHOME),
- ("pm", B("ls docs"), False, "VL pm: ls docs still allowed", ROOT, VHOME),
+ ("pm", B("ls"), False, "pm: plain ls in the repo still allowed"),
+ ("pm", B("ls docs"), False, "pm: ls docs still allowed"),
 ]
 fails = 0
 for agent, (tool, inp), expect, label, *root in cases:
@@ -522,7 +463,7 @@ for *_, label, code in launcher_results:
     ok = code == 2
     fails += not ok
     print(("PASS" if ok else "FAIL"), f"{'BLOCK' if code == 2 else 'exit' + str(code):5}", label)
-for d in REPOS + (VHOME, NOVAULT):
+for d in REPOS:
     shutil.rmtree(d, ignore_errors=True)
 total = len(cases) + len(launcher_results)
 print(f"\n{total-fails}/{total} as expected")
