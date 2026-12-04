@@ -8,6 +8,7 @@ Tests for dashboard/shared_state.py constants.
 import sys
 import os
 import logging
+from collections.abc import Iterator
 
 import pytest
 
@@ -21,10 +22,10 @@ from dashboard.shared_state import (
     band_key_for_freq,
     check_and_update_trigger_state,
     get_band_for_freq,
-    get_last_trigger_snr,
+    get_last_trigger_value,
     is_trigger_armed,
     resolve_band_profile,
-    set_last_trigger_snr,
+    set_last_trigger_value,
     set_trigger_armed,
 )
 
@@ -164,40 +165,45 @@ class TestBandKeyForFreq:
 
 
 class TestCaptureTriggerState:
-    """Tests for the Phase 63 SNR-edge auto-capture trigger state.
+    """Tests for the bandwidth-edge auto-capture trigger state.
 
-    The armed flags and last-SNR readings are module-level dicts shared
-    across the whole test session, so every test snapshots and restores
+    The armed flags and last bandwidth readings in Hz are shared across
+    the whole test session, so every test snapshots and restores
     them via the autouse fixture below.
     """
 
     @pytest.fixture(autouse=True)
-    def reset_trigger_state(self):
-        """Snapshot and restore module-level trigger state around each test."""
+    def reset_trigger_state(self) -> Iterator[None]:
+        """Isolate armed flags and bandwidth baselines around each test."""
         with shared_state.trigger_state_lock:
             saved_armed = dict(shared_state.trigger_armed)
-            saved_snr = dict(shared_state._trigger_last_snr)
+            saved_values = dict(shared_state._trigger_last_value)
+            shared_state.trigger_armed.update(
+                {band: False for band in TRIGGER_ARMABLE_BANDS}
+            )
+            shared_state._trigger_last_value.update(
+                {band: None for band in TRIGGER_ARMABLE_BANDS}
+            )
         yield
         with shared_state.trigger_state_lock:
             shared_state.trigger_armed.clear()
             shared_state.trigger_armed.update(saved_armed)
-            shared_state._trigger_last_snr.clear()
-            shared_state._trigger_last_snr.update(saved_snr)
+            shared_state._trigger_last_value.clear()
+            shared_state._trigger_last_value.update(saved_values)
 
-    def test_armable_bands_are_exactly_the_four_calibrated_bands(self):
-        """TRIGGER_ARMABLE_BANDS must match the four BAND_PROFILES entries
-        whose signal_threshold_db carries a real "# Calibrated:" comment."""
+    def test_armable_bands_are_the_four_provisional_bands(self) -> None:
+        """Only the four bands with approved provisional minima may arm."""
         assert TRIGGER_ARMABLE_BANDS == frozenset(
             {"fm_broadcast", "aprs", "ism", "adsb"}
         )
 
-    def test_default_state_is_disarmed_with_no_snr(self):
-        """Every armable band starts disarmed with no previous SNR reading."""
+    def test_default_state_is_disarmed_with_no_value(self) -> None:
+        """Every armable band starts disarmed without a bandwidth baseline."""
         for band in TRIGGER_ARMABLE_BANDS:
             assert is_trigger_armed(band) is False
-            assert get_last_trigger_snr(band) is None
+            assert get_last_trigger_value(band) is None
 
-    def test_set_trigger_armed_rejects_non_armable_band(self):
+    def test_set_trigger_armed_rejects_non_armable_band(self) -> None:
         """A band outside TRIGGER_ARMABLE_BANDS raises ValueError, and the
         message must name the valid bands (mirroring capture.py's style)."""
         with pytest.raises(ValueError) as excinfo:
@@ -207,104 +213,108 @@ class TestCaptureTriggerState:
         for valid in ("fm_broadcast", "aprs", "ism", "adsb"):
             assert valid in message
 
-    def test_set_trigger_armed_rejects_noise_floor(self):
+    def test_set_trigger_armed_rejects_noise_floor(self) -> None:
         """noise_floor is a baseline reference, not a signal band - it must
         be rejected even though it is a valid BAND_PROFILES key."""
         assert "noise_floor" in BAND_PROFILES
         with pytest.raises(ValueError):
             set_trigger_armed("noise_floor", True)
 
-    def test_arm_bands_independently(self):
+    def test_arm_bands_independently(self) -> None:
         """Arming one band must not arm any other."""
         set_trigger_armed("ism", True)
         assert is_trigger_armed("ism") is True
         for band in ("fm_broadcast", "aprs", "adsb"):
             assert is_trigger_armed(band) is False
 
-    def test_disarm_after_arm(self):
+    def test_disarm_after_arm(self) -> None:
         """Arming then disarming returns the band to not-armed."""
         set_trigger_armed("adsb", True)
         assert is_trigger_armed("adsb") is True
         set_trigger_armed("adsb", False)
         assert is_trigger_armed("adsb") is False
 
-    def test_is_trigger_armed_unknown_band_returns_false_no_raise(self):
+    def test_is_trigger_armed_unknown_band_returns_false(self) -> None:
         """An unknown band key reads as not-armed; the hot scan loop must
         never see an exception from this getter."""
         assert is_trigger_armed("not_a_band") is False
 
-    def test_last_trigger_snr_round_trip_per_band(self):
-        """Setting the last SNR for one band must not affect any other."""
-        set_last_trigger_snr("ism", 12.5)
-        assert get_last_trigger_snr("ism") == 12.5
-        assert get_last_trigger_snr("adsb") is None
-        assert get_last_trigger_snr("fm_broadcast") is None
+    def test_last_trigger_value_round_trip_per_band(self) -> None:
+        """Setting a bandwidth baseline affects only the requested band."""
+        set_last_trigger_value("ism", 12_500.0)
+        assert get_last_trigger_value("ism") == 12_500.0
+        assert get_last_trigger_value("adsb") is None
+        assert get_last_trigger_value("fm_broadcast") is None
 
-    def test_last_trigger_snr_getter_unknown_band_returns_none(self):
+    def test_last_trigger_value_unknown_band_returns_none(self) -> None:
         """The getter is defensive: unknown keys read as None, no raise."""
-        assert get_last_trigger_snr("not_a_band") is None
+        assert get_last_trigger_value("not_a_band") is None
 
-    def test_set_last_trigger_snr_accepts_none(self):
-        """None is a valid stored value (fingerprint produced no SNR)."""
-        set_last_trigger_snr("aprs", 9.0)
-        set_last_trigger_snr("aprs", None)
-        assert get_last_trigger_snr("aprs") is None
+    def test_set_last_trigger_value_accepts_none(self) -> None:
+        """None is a valid stored value (fingerprint produced no bandwidth)."""
+        set_last_trigger_value("aprs", 9_000.0)
+        set_last_trigger_value("aprs", None)
+        assert get_last_trigger_value("aprs") is None
 
-    def test_set_trigger_armed_false_clears_last_snr(self):
-        """Disarming a band clears its stored last-SNR reading.
+    def test_set_trigger_armed_false_clears_last_value(self) -> None:
+        """Disarming a band clears its stored last bandwidth reading.
 
         LIFE-01: without the clear, a re-armed band would compare its
-        first new SNR reading against a stale pre-disarm value, letting
+        first new bandwidth reading against a stale pre-disarm value, letting
         the edge detector fire (or stay suppressed) off a baseline that
         no longer reflects the current spectrum.
         """
         set_trigger_armed("ism", True)
-        set_last_trigger_snr("ism", 15.0)
-        assert get_last_trigger_snr("ism") == 15.0
+        set_last_trigger_value("ism", 15_000.0)
+        assert get_last_trigger_value("ism") == 15_000.0
         set_trigger_armed("ism", False)
-        assert get_last_trigger_snr("ism") is None
+        assert get_last_trigger_value("ism") is None
 
-    def test_set_trigger_armed_true_does_not_clear_last_snr(self):
-        """Arming a band must NOT clear its stored last-SNR reading -
+    def test_set_trigger_armed_true_does_not_clear_last_value(self) -> None:
+        """Arming a band must NOT clear its stored last bandwidth reading -
         only the disarm transition resets the edge baseline."""
         set_trigger_armed("adsb", True)
         # Disarm first so any leftover state from a prior session is
         # cleared by the disarm path under test above.
         set_trigger_armed("adsb", False)
-        set_last_trigger_snr("adsb", 8.0)
+        set_last_trigger_value("adsb", 8_000.0)
         set_trigger_armed("adsb", True)
-        assert get_last_trigger_snr("adsb") == 8.0
+        assert get_last_trigger_value("adsb") == 8_000.0
 
-    def test_check_and_update_trigger_state_unarmed_band_does_not_write(self):
-        """An unarmed band's last-SNR entry is left untouched regardless
-        of current_snr (Phase 64b Path B: the write is gated on
+    def test_unarmed_check_and_update_does_not_write(self) -> None:
+        """An unarmed band's last bandwidth entry is left untouched regardless
+        of current_value (Phase 64b Path B: the write is gated on
         was_armed, preserving Phase 64's invariant that
-        _trigger_last_snr only reflects activity for armed bands)."""
-        was_armed, prev_snr = check_and_update_trigger_state("ism", 12.5)
-        assert (was_armed, prev_snr) == (False, None)
-        assert get_last_trigger_snr("ism") is None
-        was_armed, prev_snr = check_and_update_trigger_state("ism", None)
-        assert (was_armed, prev_snr) == (False, None)
-        assert get_last_trigger_snr("ism") is None
+        _trigger_last_value only reflects activity for armed bands)."""
+        was_armed, prev_value = check_and_update_trigger_state("ism", 12_500.0)
+        assert (was_armed, prev_value) == (False, None)
+        assert get_last_trigger_value("ism") is None
+        was_armed, prev_value = check_and_update_trigger_state("ism", None)
+        assert (was_armed, prev_value) == (False, None)
+        assert get_last_trigger_value("ism") is None
 
     def test_check_and_update_trigger_state_armed_band_returns_prev_and_writes(
         self,
-    ):
+    ) -> None:
         """An armed band returns the state observed at lock acquisition
         and records the new reading for the next cycle."""
         set_trigger_armed("aprs", True)
-        was_armed, prev_snr = check_and_update_trigger_state("aprs", 18.0)
-        # prev_snr is None: just armed, no prior cycle has run.
-        assert (was_armed, prev_snr) == (True, None)
-        assert get_last_trigger_snr("aprs") == 18.0
-        was_armed, prev_snr = check_and_update_trigger_state("aprs", 22.0)
-        # prev_snr is the 18.0 written by the previous call.
-        assert (was_armed, prev_snr) == (True, 18.0)
-        assert get_last_trigger_snr("aprs") == 22.0
+        was_armed, prev_value = check_and_update_trigger_state(
+            "aprs", 18_000.0
+        )
+        # prev_value is None: just armed, no prior cycle has run.
+        assert (was_armed, prev_value) == (True, None)
+        assert get_last_trigger_value("aprs") == 18_000.0
+        was_armed, prev_value = check_and_update_trigger_state(
+            "aprs", 22_000.0
+        )
+        # prev_value is the 18_000.0 written by the previous call.
+        assert (was_armed, prev_value) == (True, 18_000.0)
+        assert get_last_trigger_value("aprs") == 22_000.0
 
     def test_check_and_update_trigger_state_disarm_clears_baseline_survives_next_cycle(
         self,
-    ):
+    ) -> None:
         """Direct TOCTOU-HELPER regression test: a disarm's clear must survive
         the scan loop's next cycle.
 
@@ -315,32 +325,32 @@ class TestCaptureTriggerState:
         between them.
         """
         set_trigger_armed("adsb", True)
-        check_and_update_trigger_state("adsb", 15.0)
-        assert get_last_trigger_snr("adsb") == 15.0
+        check_and_update_trigger_state("adsb", 15_000.0)
+        assert get_last_trigger_value("adsb") == 15_000.0
         # Disarm clears the reading per LIFE-01.
         set_trigger_armed("adsb", False)
-        assert get_last_trigger_snr("adsb") is None
+        assert get_last_trigger_value("adsb") is None
         # Simulate the scan loop's next cycle after disarm: fingerprint
-        # produced no SNR (None) and the band is disarmed.
-        was_armed, prev_snr = check_and_update_trigger_state("adsb", None)
-        assert (was_armed, prev_snr) == (False, None)
+        # produced no bandwidth (None) and the band is disarmed.
+        was_armed, prev_value = check_and_update_trigger_state("adsb", None)
+        assert (was_armed, prev_value) == (False, None)
         # The disarm-clear survived: no baseline was resurrected.
-        assert get_last_trigger_snr("adsb") is None
+        assert get_last_trigger_value("adsb") is None
 
     def test_check_and_update_trigger_state_armed_band_none_does_not_clobber(
         self,
-    ):
+    ) -> None:
         """Path B None-safety: a None reading on an armed band must not
         overwrite a real prior value."""
         set_trigger_armed("fm_broadcast", True)
-        check_and_update_trigger_state("fm_broadcast", 12.0)
-        assert get_last_trigger_snr("fm_broadcast") == 12.0
-        # Armed band, but the fingerprint produced no SNR this cycle.
-        was_armed, prev_snr = check_and_update_trigger_state(
+        check_and_update_trigger_state("fm_broadcast", 12_000.0)
+        assert get_last_trigger_value("fm_broadcast") == 12_000.0
+        # Armed band, but the fingerprint produced no bandwidth this cycle.
+        was_armed, prev_value = check_and_update_trigger_state(
             "fm_broadcast", None
         )
-        assert (was_armed, prev_snr) == (True, 12.0)
-        assert get_last_trigger_snr("fm_broadcast") == 12.0
+        assert (was_armed, prev_value) == (True, 12_000.0)
+        assert get_last_trigger_value("fm_broadcast") == 12_000.0
 
 
 class TestResolveBandProfile:

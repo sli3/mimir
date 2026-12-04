@@ -22,9 +22,9 @@ import dashboard.shared_state as shared_state
 from dashboard.shared_state import (
     TRIGGER_ARMABLE_BANDS,
     check_and_update_trigger_state,
-    get_last_trigger_snr,
+    get_last_trigger_value,
     is_trigger_armed,
-    set_last_trigger_snr,
+    set_last_trigger_value,
 )
 from llm.acma_reference import AcmaReference
 
@@ -44,54 +44,33 @@ _SDR_OUTAGE_REMINDER_SEC: float = 60.0
 
 
 def _should_fire_trigger(
-    prev_snr: float | None,
-    current_snr: float | None,
-    threshold: float | None,
+    prev_value: float | None,
+    current_value: float | None,
+    minimum: float | None,
 ) -> bool:
-    """Edge-detect helper for the SNR auto-capture trigger (Phase 63).
+    """Return whether a value has crossed its minimum from below.
 
-    Returns True exactly when the measured SNR has crossed the band's
-    signal threshold from below to at-or-above between two consecutive
-    scan cycles::
+    The rising-edge contract is ``prev_value < minimum <= current_value``.
+    Landing exactly on the minimum fires; staying at or above it cannot
+    fire again until a reading drops below it and subsequently rises back.
+    None or non-numeric inputs, including bools, cannot establish an edge.
+    A None previous value therefore suppresses the first cycle after arming.
 
-        prev_snr < threshold <= current_snr
-
-    The strict less-than on the previous side and less-than-or-equal on
-    the current side means crossing the exact threshold counts as a
-    fire. This asymmetry is also the re-arm contract: once a reading at
-    or above the threshold has been recorded as the previous value, the
-    trigger cannot fire again until SNR first drops below the threshold
-    and then rises back to or above it. A continuous strong signal
-    therefore produces one capture at the rising edge, not one capture
-    per scan cycle.
-
-    Returns False whenever any input is None: prev_snr is None on the
-    first cycle after startup (no previous reading, so no edge can be
-    detected), current_snr is None when the fingerprint produced no SNR
-    reading, and threshold is None when the band profile lacks
-    signal_threshold_db. Also returns False, defensively, when threshold
-    is not a real number.
-
-    Note: after Phase 64's EDGE-03 fix, the live scan loop no longer
-    passes threshold=None to this function - it reuses the `threshold`
-    local computed earlier with a fallback to features.SIGNAL_THRESHOLD_DB,
-    so the threshold-is-None branch is unreachable from the production
-    call site today. The guard remains for direct/test callers and for
-    any future caller that does not provide a fallback.
+    The scan loop passes the fingerprint's bandwidth_hz and the band's
+    trigger_min_bandwidth_hz. Both readings and the minimum use Hz there;
+    this helper itself is metric-neutral. A missing minimum never fires.
 
     Args:
-        prev_snr: SNR (dB) recorded on the previous scan cycle, or None.
-        current_snr: SNR (dB) measured on the current scan cycle, or None.
-        threshold: The band's signal_threshold_db, or None.
-
-    Returns:
-        True iff the SNR has just crossed the threshold from below.
+        prev_value: Previous cycle's reading, or None.
+        current_value: Current cycle's reading, or None.
+        minimum: Required value for an upward crossing, or None.
     """
-    if prev_snr is None or current_snr is None:
+    if any(
+        not isinstance(value, (int, float)) or isinstance(value, bool)
+        for value in (prev_value, current_value, minimum)
+    ):
         return False
-    if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
-        return False
-    return bool(prev_snr < threshold <= current_snr)
+    return bool(prev_value < minimum <= current_value)
 
 
 class ScanRunner:
@@ -663,12 +642,14 @@ class ScanRunner:
              ``fingerprint_spectrum()`` so each band uses its own detection
              threshold (Phase 11) and spectral crop window (Phase 30). Computes
              a fingerprint vector and queues it for the AI loop.
-          7. Checks the SNR-edge auto-capture trigger (Phase 63): if the
+          7. Checks the bandwidth-edge auto-capture trigger: if the
              current band is in TRIGGER_ARMABLE_BANDS and armed, and the
-             fingerprint SNR has crossed the band's signal_threshold_db from
+             fingerprint bandwidth_hz has crossed trigger_min_bandwidth_hz from
              below since the previous cycle, saves the raw IQ samples via
              save_capture(). A save failure is logged and swallowed so it can
              never kill the scan loop.
+             An armed band missing its minimum warns once per band key and
+             cannot fire; its baseline still updates during recording.
           8. Accumulates recording samples and fingerprints up to the
              memory cap, leaving the retained buffer for an operator stop.
 
@@ -710,6 +691,7 @@ class ScanRunner:
         embedder = self._embedder
         q = self._queue
         _last_tuned_hz: float | None = None
+        warned_missing_minimum: set[str] = set()
 
         while self._running:
             if not self._running:
@@ -854,37 +836,50 @@ class ScanRunner:
                     crop_half_width_hz=crop_half_width_hz,
                     burst_use_wide_window=burst_use_wide_window,
                 )
-                # SNR-edge auto-capture trigger (Phase 63). If the current
-                # band is armable and armed, compare this cycle's SNR against
-                # last cycle's: a rising edge across the band's calibrated
-                # signal_threshold_db saves the raw IQ samples just captured
+                # Bandwidth-edge auto-capture trigger. If the current band
+                # is armable and armed, compare this cycle's occupied bandwidth
+                # against last cycle's: a rising edge across the band's
+                # trigger_min_bandwidth_hz saves this cycle's raw IQ samples
                 # (the `samples` local from the read above) as a SigMF
                 # recording. save_capture() writes files only - no hardware
                 # access, no DSP - so it is safe in the hot loop. The
                 # try/except ensures a disk-full or SigMF write failure
-                # never kills the scan loop. bandwidth_hz is deliberately
-                # omitted: HackRF has no settable RF filter, and on Pluto a
-                # live-loop capture inherits whatever the stream already has,
-                # so there is no operator-declared width to record.
-                # The armed-check, previous-SNR read, and current-SNR write
+                # never kills the scan loop. save_capture's bandwidth_hz
+                # argument describes an operator-declared RF filter. It is
+                # omitted because HackRF has no settable RF filter and Pluto
+                # inherits the live stream's existing filter.
+                # The armed-check, previous-value read, and current-value write
                 # go through the atomic check_and_update_trigger_state()
                 # helper (Phase 64b) rather than separate is_trigger_armed() /
-                # get_last_trigger_snr() / set_last_trigger_snr() calls: one
-                # lock acquisition replaces three, closing the TOCTOU gap
+                # get_last_trigger_value() / set_last_trigger_value() calls.
+                # A single lock acquisition replaces three, closing the gap
                 # flagged in review where a concurrent disarm could clear the
                 # baseline (LIFE-01) and the scan loop then repopulate it
                 # between the armed-check and the write. The helper also
                 # owns the None-safety and armed-only-write gating
-                # internally, so current_snr is passed through as-is.
+                # internally, so bandwidth_hz passes through as-is. A missing
+                # minimum disables firing and warns once per armed band key.
                 trigger_band_key = band_key_for_freq(freq_hz)
                 if (
                     trigger_band_key is not None
                     and trigger_band_key in TRIGGER_ARMABLE_BANDS
                 ):
-                    current_snr = fingerprint.get("snr_db")
-                    was_armed, prev_snr = check_and_update_trigger_state(
-                        trigger_band_key, current_snr
+                    current_value = fingerprint.get("bandwidth_hz")
+                    minimum = band.get("trigger_min_bandwidth_hz")
+                    was_armed, prev_value = check_and_update_trigger_state(
+                        trigger_band_key, current_value
                     )
+                    if (
+                        was_armed
+                        and minimum is None
+                        and trigger_band_key not in warned_missing_minimum
+                    ):
+                        logger.warning(
+                            "Auto-capture disabled for armed band=%s: "
+                            "missing trigger_min_bandwidth_hz",
+                            trigger_band_key,
+                        )
+                        warned_missing_minimum.add(trigger_band_key)
                     # Phase 68: the auto-trigger is suppressed while an
                     # operator "Record" capture is in progress — the
                     # samples are already being accumulated into the
@@ -892,26 +887,22 @@ class ScanRunner:
                     # would only waste disk. This is a single added
                     # boolean on the fire condition ONLY:
                     # check_and_update_trigger_state() above must keep
-                    # running every cycle so prev_snr stays current (a
-                    # stale prev_snr after recording stops would cause
-                    # spurious fires per LIFE-01/EDGE-03).
+                    # running every cycle so prev_value stays current (a
+                    # stale prev_value after recording stops would cause
+                    # spurious fires per LIFE-01).
                     if (
                         was_armed
                         and _should_fire_trigger(
-                            prev_snr, current_snr, threshold
+                            prev_value, current_value, minimum
                         )
                         and not self._recording
                     ):
                         logger.info(
                             "Auto-capture trigger fired: band=%s "
-                            "snr_db=%.1f threshold_db=%.1f",
+                            "bandwidth_hz=%.1f minimum_hz=%.1f",
                             trigger_band_key,
-                            current_snr if current_snr is not None else float("nan"),
-                            (
-                                threshold
-                                if threshold is not None
-                                else float("nan")
-                            ),
+                            current_value,
+                            minimum,
                         )
                         try:
                             save_capture(
@@ -928,8 +919,8 @@ class ScanRunner:
                                 freq_hz / 1e6,
                             )
                 # Manual capture request (this build). Independent of the
-                # SNR-edge auto-trigger above — always available regardless
-                # of trigger arm state, since a manual press is an explicit
+                # bandwidth-edge auto-trigger above. It is available for any
+                # trigger arm state, since a manual press is an explicit
                 # operator action, not an edge-detected event. Uses the
                 # same save_capture() call shape as the auto-trigger:
                 # samples already read this cycle, no second device open,
@@ -984,7 +975,7 @@ class ScanRunner:
                         self._capture_result = result
                     self._capture_result_event.set()
                 # Continuous "Record" capture (Phase 68). Independent of
-                # both the SNR-edge auto-trigger above and the one-shot
+                # both the bandwidth-edge auto-trigger above and the one-shot
                 # manual capture_now() block. Appends this cycle's
                 # already-read samples to an in-memory accumulator up to
                 # the memory cap. Once capped, later cycles add neither

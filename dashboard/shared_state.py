@@ -149,55 +149,54 @@ def bands_outside_demo(freq_hz: float) -> dict[str, str]:
 
 
 # =============================================================================
-# SNR-EDGE AUTO-CAPTURE TRIGGER STATE (Phase 63)
+# BANDWIDTH-EDGE AUTO-CAPTURE TRIGGER STATE
 # =============================================================================
 
 # -----------------------------------------------------------------------------
 # TRIGGER_ARMABLE_BANDS
 # -----------------------------------------------------------------------------
 # Type: frozenset[str]
-# Purpose: The complete set of band keys on which the SNR-edge
+# Purpose: The complete set of band keys on which the bandwidth-edge
 #          auto-capture trigger may be armed.
 # How it works: set_trigger_armed() validates its band argument against
 #               this set and raises ValueError for anything outside it;
 #               the scan loop also checks membership before consulting
 #               the armed flag, so an out-of-set band can never fire.
-# Why this set: These are exactly the four BAND_PROFILES entries whose
-#               signal_threshold_db carries a real "# Calibrated:"
-#               comment above (fm_broadcast, aprs, ism, adsb) - that is,
-#               thresholds measured against live Adelaide signals with
-#               the telescopic whip antenna. aviation, acars and ais are
-#               deliberately excluded: their thresholds are estimates
-#               that have never been field-verified, so an SNR edge
-#               against them could be a false or meaningless crossing
-#               that writes a capture file for pure noise. noise_floor
-#               is excluded for a different reason: it is a zero-gain
-#               noise baseline reference, not a signal band, so "signal
-#               crosses threshold" has no meaning there.
+# Why this set: The existing four operator-armable bands now carry
+#               provisional trigger_min_bandwidth_hz values pending rf#72.
+#               Membership does not imply calibration: occupancy is counted
+#               above noise floor + the device's signal_threshold_db, and
+#               those thresholds have device-specific limitations documented
+#               in core/config/bands.py. aviation, acars and ais have no
+#               approved bandwidth minimum. noise_floor is a zero-gain
+#               baseline reference rather than a signal band.
 TRIGGER_ARMABLE_BANDS: frozenset[str] = frozenset(
     {"fm_broadcast", "aprs", "ism", "adsb"}
 )
 
 # -----------------------------------------------------------------------------
-# trigger_armed / _trigger_last_snr / trigger_state_lock
+# trigger_armed / _trigger_last_value / trigger_state_lock
 # -----------------------------------------------------------------------------
 # Type: dict[str, bool] / dict[str, float | None] / threading.Lock
 # Purpose: trigger_armed holds the per-band armed flag the operator sets
-#          via the set_capture_trigger SocketIO event. _trigger_last_snr
-#          holds the SNR (dB) measured on the previous scan cycle for
-#          each band; the edge detector compares it against the current
-#          SNR to decide whether the threshold has just been crossed.
+#          via the set_capture_trigger SocketIO event. _trigger_last_value
+#          holds the occupied bandwidth (float Hz or None) from the previous
+#          armed scan cycle for each band; the edge detector compares it
+#          against the current bandwidth to detect a crossing of
+#          trigger_min_bandwidth_hz.
 # How it works: Both dicts carry one entry per TRIGGER_ARMABLE_BANDS key,
-#               armed=False / snr=None initially. They are always read and
+#               armed=False / value=None initially. They are always read and
 #               written under trigger_state_lock (one lock is sufficient
 #               because the two dicts are updated together in practice).
-# Why the leading underscore on _trigger_last_snr: external callers
-#               should only touch it through get_last_trigger_snr() and
-#               set_last_trigger_snr() below, which take the lock.
+# Why the leading underscore on _trigger_last_value: external callers
+#               should only touch it through get_last_trigger_value() and
+#               set_last_trigger_value() below, which take the lock. The scan
+#               loop uses check_and_update_trigger_state() to update
+#               atomically.
 #               Direct dict access would bypass the lock.
 trigger_armed: dict[str, bool] = {band: False for band in TRIGGER_ARMABLE_BANDS}
 
-_trigger_last_snr: dict[str, float | None] = {
+_trigger_last_value: dict[str, float | None] = {
     band: None for band in TRIGGER_ARMABLE_BANDS
 }
 
@@ -205,26 +204,15 @@ trigger_state_lock = threading.Lock()
 
 
 def set_trigger_armed(band: str, armed: bool) -> None:
-    """Arm or disarm the SNR-edge auto-capture trigger for a band.
+    """Arm or disarm the bandwidth-edge auto-capture trigger for a band.
 
-    Only bands in TRIGGER_ARMABLE_BANDS may be armed. The restriction
-    exists because the trigger fires when the measured SNR crosses the
-    band's signal_threshold_db, and that threshold is only meaningful on
-    the field-calibrated bands. fm_broadcast and aprs are field-calibrated:
-    only the HackRF reaches them, below the Pluto's 325 MHz floor. ism is
-    field-calibrated on the HackRF only; the Pluto ism value is still
-    provisional. adsb is field-calibrated on the Pluto only; the HackRF
-    adsb value is a placeholder (see docs/TECH_DEBT.md HIGH-01). On
-    the uncalibrated bands (aviation, acars, ais) the threshold is an
-    unverified estimate, so an edge crossing there could be a false or
-    meaningless trigger that writes a capture file for pure noise.
+    Only TRIGGER_ARMABLE_BANDS have approved provisional bandwidth minima.
+    They are not calibrated minima; rf#72 must check them in the field at
+    each device's signal_threshold_db, which defines occupied bandwidth.
 
-    Disarming also clears the band's stored last-SNR reading. Without
-    this, a band re-armed later would compare its first new SNR reading
-    against a stale pre-disarm value, so the edge detector could fire -
-    or stay suppressed - off a baseline that no longer reflects the
-    current spectrum. Arming deliberately leaves any stored reading
-    untouched: only the disarm transition resets the edge baseline.
+    Disarming clears the stored bandwidth in Hz, so re-arming cannot compare
+    the first reading against a stale pre-disarm baseline (LIFE-01). Arming
+    leaves any stored reading untouched; only disarming resets the baseline.
 
     Args:
         band: A TRIGGER_ARMABLE_BANDS key (e.g. "adsb").
@@ -245,11 +233,11 @@ def set_trigger_armed(band: str, armed: bool) -> None:
     with trigger_state_lock:
         trigger_armed[band] = bool(armed)
         if not trigger_armed[band]:
-            _trigger_last_snr[band] = None
+            _trigger_last_value[band] = None
 
 
 def is_trigger_armed(band: str) -> bool:
-    """Return True if the SNR-edge auto-capture trigger is armed for band.
+    """Return True if the bandwidth-edge trigger is armed for band.
 
     Never raises: an unknown band key simply reads as not-armed, via a
     defensive .get() with a False default instead of indexing. This is
@@ -266,8 +254,8 @@ def is_trigger_armed(band: str) -> bool:
         return trigger_armed.get(band, False)
 
 
-def get_last_trigger_snr(band: str) -> float | None:
-    """Return the SNR (dB) recorded for band on the previous scan cycle.
+def get_last_trigger_value(band: str) -> float | None:
+    """Return the last occupied bandwidth (float Hz or None) recorded for band.
 
     None means no reading has been recorded yet (first cycle after
     startup), which the edge detector treats as "cannot fire" - a
@@ -279,59 +267,55 @@ def get_last_trigger_snr(band: str) -> float | None:
         band: Any band key string, known or unknown.
 
     Returns:
-        The previous cycle's SNR in dB, or None if none recorded.
+        The previous recorded bandwidth in Hz, or None if none recorded.
     """
     with trigger_state_lock:
-        return _trigger_last_snr.get(band)
+        return _trigger_last_value.get(band)
 
 
-def set_last_trigger_snr(band: str, snr_db: float | None) -> None:
-    """Record the SNR (dB) measured for band on the current scan cycle.
+def set_last_trigger_value(band: str, value: float | None) -> None:
+    """Store an occupied-bandwidth baseline (float Hz or None) under the lock.
 
-    Called by the scan loop once per cycle for armed bands, after the
-    edge-detection check, so the next cycle's check sees this reading
-    as its "previous" value. This is what makes the trigger a rising
-    edge detector with re-arm: once a reading at or above the threshold
-    is stored, the trigger cannot fire again until a below-threshold
-    reading is stored first.
+    Direct callers can set or clear a baseline. The scan loop instead uses
+    check_and_update_trigger_state() to check arming and update atomically.
+    A stored bandwidth at or above the band's minimum prevents another fire
+    until a below-minimum reading is stored and the bandwidth rises again.
 
     Args:
         band: A band key string.
-        snr_db: The measured SNR in dB, or None if the fingerprint
-                produced no SNR reading this cycle.
+        value: The occupied bandwidth in Hz, or None to clear the baseline.
     """
     with trigger_state_lock:
-        _trigger_last_snr[band] = snr_db
+        _trigger_last_value[band] = value
 
 
 def check_and_update_trigger_state(
     band: str,
-    current_snr: float | None,
+    current_value: float | None,
 ) -> tuple[bool, float | None]:
-    """Atomically check trigger state and, if armed, record this
-    cycle's SNR.
+    """Atomically check arming and record this cycle's bandwidth in Hz.
 
     Combines what were three separate lock acquisitions
-    (is_trigger_armed, get_last_trigger_snr, set_last_trigger_snr)
+    (is_trigger_armed, get_last_trigger_value, set_last_trigger_value)
     into one critical section, closing a TOCTOU gap: previously, a
     concurrent set_trigger_armed(band, False) could land between the
-    armed-check and the SNR write, silently repopulating a baseline
+    armed-check and the bandwidth write, silently repopulating a baseline
     that disarm had just cleared. With a single lock acquisition
     this interleaving cannot happen: either the disarm's write
     happens fully before this call takes the lock, or fully after
     it releases the lock.
 
-    Returns (was_armed, prev_snr) as the state observed at the
+    Returns (was_armed, prev_value) as the state observed at the
     moment the lock was acquired:
       - was_armed: whether the band was armed.
-      - prev_snr: the SNR recorded on the previous cycle, or None.
+      - prev_value: the last occupied bandwidth recorded in Hz, or None.
 
-    The write is conditional on was_armed AND current_snr being not
+    The write is conditional on was_armed AND current_value being not
     None, matching the pre-existing contract: only armed bands ever
-    have their last-SNR reading updated, and a None reading (where
-    the fingerprint produced no SNR) never clobbers a real prior
+    have their last bandwidth updated, and a None reading (where
+    the fingerprint produced no bandwidth) never clobbers a real prior
     value. An unarmed band's entry is left untouched regardless of
-    current_snr - this preserves the invariant that _trigger_last_snr
+    current_value - this preserves the invariant that _trigger_last_value
     only reflects activity for bands the operator has actually armed,
     which several tests (e.g. TestScanLoopDeviceGuard, which runs the
     real scan loop on TRIGGER_ARMABLE_BANDS frequencies without arming
@@ -339,21 +323,21 @@ def check_and_update_trigger_state(
 
     Args:
         band: A TRIGGER_ARMABLE_BANDS key. Unknown keys behave
-            defensively like is_trigger_armed()/get_last_trigger_snr()
+            defensively like is_trigger_armed()/get_last_trigger_value()
             (read as not-armed / None) rather than raising, since this
             is called from the hot scan loop.
-        current_snr: This cycle's measured SNR (dB), or None.
+        current_value: This cycle's occupied bandwidth (float Hz), or None.
 
     Returns:
-        (was_armed, prev_snr) tuple describing state observed before
+        (was_armed, prev_value) tuple describing state observed before
         any write this call makes.
     """
     with trigger_state_lock:
         was_armed = trigger_armed.get(band, False)
-        prev_snr = _trigger_last_snr.get(band)
-        if was_armed and current_snr is not None:
-            _trigger_last_snr[band] = current_snr
-        return was_armed, prev_snr
+        prev_value = _trigger_last_value.get(band)
+        if was_armed and current_value is not None:
+            _trigger_last_value[band] = current_value
+        return was_armed, prev_value
 
 
 def unsupported_bands_for_device(device: str) -> dict[str, str]:

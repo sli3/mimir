@@ -1,4 +1,4 @@
-"""Check canonical band exports and independence from dashboard imports."""
+"""Check canonical band exports, import isolation and bandwidth minima."""
 
 import subprocess
 import sys
@@ -39,3 +39,22 @@ def test_import_bands_does_not_import_dashboard() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "band_key", sorted(shared_state.TRIGGER_ARMABLE_BANDS),
+)
+def test_trigger_minimum_fits_crop_window(band_key: str) -> None:
+    """Bound each minimum by its crop as a sanity check, not calibration."""
+    profile = bands.BAND_PROFILES[band_key]
+    minimum = profile["trigger_min_bandwidth_hz"]
+    assert 0 < minimum <= 2 * profile["crop_half_width_hz"]
+
+
+@pytest.mark.parametrize("band_key", ["adsb", "ism"])
+def test_pluto_inherits_trigger_minimum(band_key: str) -> None:
+    """Pluto inherits the base minimum alongside its own dB threshold."""
+    resolved = bands.resolve_band_profile(band_key, "plutosdr")
+    assert resolved["trigger_min_bandwidth_hz"] == (
+        bands.BAND_PROFILES[band_key]["trigger_min_bandwidth_hz"]
+    )

@@ -11,7 +11,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1912,80 +1912,71 @@ class TestEmitResultThrottle:
 
 
 class TestShouldFireTrigger:
-    """Unit tests for the _should_fire_trigger edge-detector (Phase 63).
+    """Check bandwidth rising edges, re-arming and invalid-input guards."""
 
-    The fire condition is prev_snr < threshold <= current_snr: a rising
-    edge across the band's signal threshold. The asymmetry (strict on
-    the previous side, inclusive on the current side) is the re-arm
-    contract: once a reading at or above threshold is recorded as
-    prev_snr, the trigger cannot fire again until SNR drops below
-    threshold and rises back.
-    """
+    def test_prev_none_never_fires(self) -> None:
+        """The first cycle has no baseline from which to detect an edge."""
+        assert _should_fire_trigger(None, 75_000.0, 50_000.0) is False
 
-    def test_prev_none_never_fires(self):
-        """First cycle after startup has no previous reading - no edge."""
-        assert _should_fire_trigger(None, 5.0, 3.0) is False
+    def test_crossing_fires(self) -> None:
+        """Bandwidth rising through the minimum fires once."""
+        assert _should_fire_trigger(10_000.0, 75_000.0, 50_000.0) is True
 
-    def test_crossing_fires(self):
-        assert _should_fire_trigger(2.0, 4.0, 3.0) is True
+    def test_exact_minimum_counts_as_fire(self) -> None:
+        """Landing exactly on the minimum counts as an upward crossing."""
+        assert _should_fire_trigger(49_999.0, 50_000.0, 50_000.0) is True
 
-    def test_exact_threshold_counts_as_fire(self):
-        """Less-than-or-equal on the current side: landing exactly on the
-        threshold counts as a crossing."""
-        assert _should_fire_trigger(2.999, 3.0, 3.0) is True
+    @pytest.mark.parametrize("prev_value", [50_000.0, 75_000.0])
+    def test_staying_above_does_not_fire(self, prev_value: float) -> None:
+        """A baseline at or above the minimum suppresses repeated captures."""
+        assert _should_fire_trigger(prev_value, 80_000.0, 50_000.0) is False
 
-    def test_staying_above_does_not_fire(self):
-        """A continuous strong signal produces one capture at the rising
-        edge, not one per cycle."""
-        assert _should_fire_trigger(4.0, 5.0, 3.0) is False
+    def test_rearm_after_drop_below_minimum(self) -> None:
+        """A drop below the minimum allows a later upward crossing to fire."""
+        assert _should_fire_trigger(75_000.0, 10_000.0, 50_000.0) is False
+        assert _should_fire_trigger(10_000.0, 60_000.0, 50_000.0) is True
 
-    def test_rearm_after_drop_below_threshold(self):
-        """Dropping below and crossing again re-arms and fires."""
-        # Still above threshold on the way: no fire while above.
-        assert _should_fire_trigger(4.0, 2.0, 3.0) is False
-        # Now prev is below threshold; rising back across fires.
-        assert _should_fire_trigger(2.0, 3.5, 3.0) is True
+    def test_current_none_never_fires(self) -> None:
+        """A fingerprint without a bandwidth reading cannot fire."""
+        assert _should_fire_trigger(10_000.0, None, 50_000.0) is False
 
-    def test_current_none_never_fires(self):
-        """A fingerprint that produced no SNR reading cannot fire."""
-        assert _should_fire_trigger(2.0, None, 3.0) is False
+    def test_minimum_none_never_fires(self) -> None:
+        """A profile without trigger_min_bandwidth_hz cannot fire."""
+        assert _should_fire_trigger(10_000.0, 75_000.0, None) is False
 
-    def test_threshold_none_never_fires(self):
-        """A band profile missing signal_threshold_db cannot fire
-        (defensive - all current profiles define it)."""
-        assert _should_fire_trigger(2.0, 5.0, None) is False
+    @pytest.mark.parametrize("index", [0, 1, 2])
+    @pytest.mark.parametrize("invalid", ["50000", True, False, [], {}])
+    def test_non_number_never_fires(self, index: int, invalid: object) -> None:
+        """Non-numeric inputs, including bools, cannot establish an edge."""
+        values = [10_000.0, 75_000.0, 50_000.0]
+        values[index] = invalid
+        assert _should_fire_trigger(*values) is False
 
-    def test_threshold_not_a_number_never_fires(self):
-        """Defensive: a non-numeric threshold is not a usable edge."""
-        assert _should_fire_trigger(2.0, 5.0, "3.0") is False
+    def test_staying_below_does_not_fire(self) -> None:
+        """Increasing bandwidth below the minimum does not fire."""
+        assert _should_fire_trigger(10_000.0, 20_000.0, 50_000.0) is False
 
-    def test_staying_below_does_not_fire(self):
-        assert _should_fire_trigger(1.0, 2.0, 3.0) is False
-
-    def test_dropping_from_above_to_below_does_not_fire(self):
-        assert _should_fire_trigger(5.0, 1.0, 3.0) is False
+    def test_dropping_from_above_to_below_does_not_fire(self) -> None:
+        """A falling edge cannot fire the trigger."""
+        assert _should_fire_trigger(75_000.0, 10_000.0, 50_000.0) is False
 
 
 class TestScanLoopCaptureTrigger:
-    """Integration tests for the SNR-edge auto-capture trigger inside
-    _scan_loop() (Phase 63).
+    """Drive bandwidth crossings through the real scan loop with mocked I/O.
 
-    Drives the real scan loop with a mocked device and a patched
-    fingerprint_spectrum that returns a controlled SNR sequence (first
-    cycle below the fm_broadcast threshold of 21.0 dB, all subsequent
-    cycles above it), with save_capture patched out. Asserts the
-    crossing fires exactly one save, and only when the band is armed.
-
-    The trigger state and current_band are module-level in
-    dashboard.shared_state, so the autouse fixture snapshots and
-    restores them around every test.
+    Fingerprints hold snr_db constant while occupied bandwidth crosses the
+    band's minimum. Trigger state and the active profile are isolated by
+    the fixture; capture writes are mocked in every test.
     """
 
     @pytest.fixture(autouse=True)
-    def reset_shared_state(self):
+    def reset_shared_state(self) -> Iterator[None]:
+        """Isolate bandwidth baselines, armed flags and the active profile."""
         with shared_state.trigger_state_lock:
             saved_armed = dict(shared_state.trigger_armed)
-            saved_snr = dict(shared_state._trigger_last_snr)
+            saved_values = dict(shared_state._trigger_last_value)
+            shared_state.trigger_armed.clear()
+            shared_state._trigger_last_value.clear()
         with shared_state.current_band_lock:
             saved_band = dict(shared_state.current_band)
             shared_state.current_band.clear()
@@ -1996,41 +1987,51 @@ class TestScanLoopCaptureTrigger:
         with shared_state.trigger_state_lock:
             shared_state.trigger_armed.clear()
             shared_state.trigger_armed.update(saved_armed)
-            shared_state._trigger_last_snr.clear()
-            shared_state._trigger_last_snr.update(saved_snr)
+            shared_state._trigger_last_value.clear()
+            shared_state._trigger_last_value.update(saved_values)
         with shared_state.current_band_lock:
             shared_state.current_band.clear()
             shared_state.current_band.update(saved_band)
 
     @staticmethod
-    def _fingerprint(snr_db):
-        """Minimal fingerprint dict carrying a controlled snr_db."""
+    def _fingerprint(
+        bandwidth_hz: float,
+        snr_db: float = 25.0,
+        freq_hz: float = 98_000_000,
+    ) -> dict:
+        """Return a controlled bandwidth with an independently fixed SNR."""
         return {
-            "center_freq_hz": 98_000_000,
-            "peak_freq_hz": 98_000_000,
+            "center_freq_hz": freq_hz,
+            "peak_freq_hz": freq_hz,
             "peak_power_db": -10.0,
             "noise_floor_db": -80.0,
             "snr_db": snr_db,
-            "bandwidth_hz": 200_000,
-            "occupied_bins": 200,
+            "bandwidth_hz": bandwidth_hz,
+            "occupied_bins": int(bandwidth_hz / 1000),
             "spectral_flatness": 0.5,
         }
 
     def _drive_scan_loop(
         self,
         scanner: ScanRunner,
-        low_snr: float,
-        high_snr: float,
+        low_bandwidth_hz: float = 10_000.0,
+        high_bandwidth_hz: float = 75_000.0,
+        snr_db: float = 25.0,
     ) -> None:
-        """Wait for three completed scan cycles: first returns low_snr, every
-        later cycle returns high_snr (fm_broadcast threshold is 21.0 dB,
-        so low=10.0 / high=25.0 describes a single rising edge)."""
+        """Complete three cycles with one bandwidth rise and constant SNR.
+
+        Defaults cross the provisional FM minimum of 50,000 Hz. Later
+        cycles stay high so repeated captures would expose a broken edge.
+        """
         start_count = scanner._scan_count
-        low = self._fingerprint(low_snr)
-        high = self._fingerprint(high_snr)
+        with shared_state.current_band_lock:
+            freq_hz = shared_state.current_band["center_freq_hz"]
+        low = self._fingerprint(low_bandwidth_hz, snr_db, freq_hz)
+        high = self._fingerprint(high_bandwidth_hz, snr_db, freq_hz)
         calls = {"n": 0}
 
-        def fake_fingerprint(psd, **kwargs):
+        def fake_fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Return one low bandwidth followed by sustained high readings."""
             calls["n"] += 1
             return low if calls["n"] == 1 else high
 
@@ -2046,15 +2047,15 @@ class TestScanLoopCaptureTrigger:
             finally:
                 scanner.stop()
                 t.join(timeout=3)
-        assert calls["n"] >= 2, "scan loop did not complete enough cycles"
+        assert calls["n"] >= 3, "scan loop did not complete enough cycles"
 
-    def test_armed_band_saves_once_on_snr_crossing(self, scanner):
-        """Armed band, SNR crossing 10 -> 25 dB against the 21 dB
-        fm_broadcast threshold: save_capture fires exactly once (rising
-        edge only, not once per cycle above threshold)."""
+    def test_armed_band_saves_once_on_bandwidth_crossing(
+        self, scanner: ScanRunner,
+    ) -> None:
+        """A 10,000 to 75,000 Hz rise fires once while SNR stays at 25 dB."""
         shared_state.set_trigger_armed("fm_broadcast", True)
         with patch("core.pipeline.scanner.save_capture") as mock_save:
-            self._drive_scan_loop(scanner, low_snr=10.0, high_snr=25.0)
+            self._drive_scan_loop(scanner)
         assert mock_save.call_count == 1
         args, kwargs = mock_save.call_args
         # Raw samples passed positionally; everything else by keyword.
@@ -2062,74 +2063,103 @@ class TestScanLoopCaptureTrigger:
         assert kwargs["freq_hz"] == 98_000_000.0
         assert kwargs["sample_rate_hz"] == 2_000_000
         assert kwargs["device"] == "hackrf"
+        assert kwargs["fingerprint"]["bandwidth_hz"] == 75_000.0
         assert kwargs["fingerprint"]["snr_db"] == 25.0
-        # bandwidth_hz deliberately omitted: HackRF has no settable RF
-        # filter and a live-loop capture has no declared width.
+        # Occupied bandwidth is fingerprint metadata, not a declared RF filter.
         assert "bandwidth_hz" not in kwargs
 
-    def test_unarmed_band_never_saves(self, scanner):
-        """Same SNR crossing, trigger not armed: save_capture must not
-        be called."""
+    def test_unarmed_band_never_saves(self, scanner: ScanRunner) -> None:
+        """A bandwidth crossing cannot save when the trigger is disarmed."""
         with patch("core.pipeline.scanner.save_capture") as mock_save:
-            self._drive_scan_loop(scanner, low_snr=10.0, high_snr=25.0)
+            self._drive_scan_loop(scanner)
         mock_save.assert_not_called()
+        assert shared_state.get_last_trigger_value("fm_broadcast") is None
 
-    def test_other_armed_band_does_not_fire_for_this_freq(self, scanner):
-        """Arming adsb must not cause a save while scanning 98 MHz
-        (fm_broadcast): the armed check is per-band."""
+    def test_other_armed_band_does_not_fire_for_this_freq(
+        self, scanner: ScanRunner,
+    ) -> None:
+        """Arming ADS-B cannot fire the FM trigger; arming is per band."""
         shared_state.set_trigger_armed("adsb", True)
         with patch("core.pipeline.scanner.save_capture") as mock_save:
-            self._drive_scan_loop(scanner, low_snr=10.0, high_snr=25.0)
+            self._drive_scan_loop(scanner)
         mock_save.assert_not_called()
 
-    def test_save_failure_does_not_kill_scan_loop(self, scanner):
-        """A disk-full / SigMF write failure is logged and swallowed;
-        the scan loop keeps cycling afterwards."""
+    def test_high_snr_narrow_pluto_artefact_never_fires(
+        self,
+        config: MimirConfig,
+        mock_device: MagicMock,
+        mock_embedder: MagicMock,
+        mock_store: MagicMock,
+        mock_classifier: MagicMock,
+    ) -> None:
+        """A narrow Pluto ADS-B artefact cannot fire despite its high SNR."""
+        scanner = ScanRunner(
+            mock_device, mock_embedder, mock_store, mock_classifier, config,
+            device_driver="plutosdr",
+        )
+        scanner.set_focus_frequency(1_090_000_000)
+        with shared_state.current_band_lock:
+            shared_state.current_band.clear()
+            shared_state.current_band.update(
+                shared_state.resolve_band_profile("adsb", "plutosdr")
+            )
+        shared_state.set_trigger_armed("adsb", True)
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            self._drive_scan_loop(
+                scanner, low_bandwidth_hz=0.0, high_bandwidth_hz=4_883.0,
+                snr_db=21.0,
+            )
+        mock_save.assert_not_called()
+        assert shared_state.get_last_trigger_value("adsb") == 4_883.0
+
+    def test_save_failure_does_not_kill_scan_loop(
+        self, scanner: ScanRunner,
+    ) -> None:
+        """A bandwidth-triggered save failure cannot stop later scan cycles."""
         shared_state.set_trigger_armed("fm_broadcast", True)
         with patch(
             "core.pipeline.scanner.save_capture",
             side_effect=OSError("disk full"),
         ) as mock_save:
-            self._drive_scan_loop(scanner, low_snr=10.0, high_snr=25.0)
+            self._drive_scan_loop(scanner)
         assert mock_save.call_count == 1
-        # The loop survived the failure and kept scanning.
-        assert scanner._scan_count >= 1
+        assert scanner._scan_count >= 3
 
-    def test_last_snr_recorded_each_cycle(self, scanner):
-        """The per-band last-SNR state tracks the latest reading, which
-        is what re-arms the edge detector after the signal drops."""
+    def test_last_value_recorded_each_cycle(self, scanner: ScanRunner) -> None:
+        """The latest occupied bandwidth becomes the next cycle's baseline."""
         shared_state.set_trigger_armed("fm_broadcast", True)
         with patch("core.pipeline.scanner.save_capture"):
-            self._drive_scan_loop(scanner, low_snr=10.0, high_snr=25.0)
-        assert shared_state.get_last_trigger_snr("fm_broadcast") == 25.0
+            self._drive_scan_loop(scanner)
+        assert shared_state.get_last_trigger_value("fm_broadcast") == 75_000.0
 
-    def test_missing_threshold_key_uses_shared_fallback_on_both_paths(
-        self, scanner: ScanRunner
+    def test_missing_signal_threshold_keeps_fingerprint_fallback(
+        self, scanner: ScanRunner,
     ) -> None:
-        """EDGE-03: a current_band dict missing signal_threshold_db must
-        resolve to features.SIGNAL_THRESHOLD_DB on BOTH the fingerprinting
-        path and the trigger-check path. The scan loop computes one
-        `threshold` local with the fallback and reuses it for both, so
-        the two paths can never diverge on a band dict lacking the key.
+        """EDGE-03 keeps its fingerprint fallback independently of the trigger.
 
-        Wait for both paths to capture the shared fallback threshold.
+        Missing signal_threshold_db uses features.SIGNAL_THRESHOLD_DB for
+        fingerprinting; the trigger still receives trigger_min_bandwidth_hz
+        in Hz, without substituting the dB fallback for a bandwidth minimum.
         """
         with shared_state.current_band_lock:
-            shared_state.current_band.clear()
-            band = dict(shared_state.BAND_PROFILES["fm_broadcast"])
-            band.pop("signal_threshold_db")
-            shared_state.current_band.update(band)
+            shared_state.current_band.pop("signal_threshold_db")
+            minimum = shared_state.current_band["trigger_min_bandwidth_hz"]
         shared_state.set_trigger_armed("fm_broadcast", True)
         captured = {}
 
-        def fake_fingerprint(psd, **kwargs):
-            captured.setdefault(
-                "fingerprint_threshold", kwargs.get("signal_threshold_db")
-            )
-            return self._fingerprint(10.0)
+        def fake_fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Observe the dB fallback while supplying a bandwidth reading."""
+            captured["fingerprint_threshold"] = kwargs["signal_threshold_db"]
+            return self._fingerprint(10_000.0)
 
-        def fake_should_fire(prev_snr, current_snr, threshold_db):
-            captured.setdefault("trigger_threshold", threshold_db)
+        def fake_should_fire(
+            prev_value: float | None,
+            current_value: float | None,
+            minimum: float | None,
+        ) -> bool:
+            """Observe the independent trigger metric and minimum in Hz."""
+            captured["trigger_value"] = current_value
+            captured["trigger_minimum"] = minimum
             return False
 
         with patch(
@@ -2143,22 +2173,42 @@ class TestScanLoopCaptureTrigger:
             t = threading.Thread(target=scanner._scan_loop, daemon=True)
             t.start()
             try:
-                wait_until(
-                    lambda: captured.get("fingerprint_threshold")
-                    == features.SIGNAL_THRESHOLD_DB
-                    and captured.get("trigger_threshold")
-                    == features.SIGNAL_THRESHOLD_DB
-                )
+                wait_until(lambda: scanner._scan_count >= 3)
             finally:
                 scanner.stop()
                 t.join(timeout=3)
 
-        # Both paths ran (armed fm_broadcast at 98 MHz) and both saw the
-        # module-level fallback, not a divergent None from a bare .get().
         assert captured["fingerprint_threshold"] == (
             features.SIGNAL_THRESHOLD_DB
         )
-        assert captured["trigger_threshold"] == features.SIGNAL_THRESHOLD_DB
+        assert captured["trigger_value"] == 10_000.0
+        assert captured["trigger_minimum"] == minimum
+
+    def test_missing_bandwidth_minimum_never_fires_and_warns_once(
+        self, scanner: ScanRunner, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A missing minimum warns once and disables firing, preserving state.
+
+        Several cycles cross the normal FM minimum with high SNR; a missing
+        bandwidth minimum must not fall back to the dB detection threshold.
+        """
+        with shared_state.current_band_lock:
+            shared_state.current_band.pop("trigger_min_bandwidth_hz")
+        shared_state.set_trigger_armed("fm_broadcast", True)
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            with caplog.at_level(
+                logging.WARNING, logger="core.pipeline.scanner",
+            ):
+                self._drive_scan_loop(scanner, low_bandwidth_hz=0.0)
+        mock_save.assert_not_called()
+        assert shared_state.get_last_trigger_value("fm_broadcast") == 75_000.0
+        warnings = [
+            record for record in caplog.records
+            if "missing trigger_min_bandwidth_hz" in record.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert warnings[0].levelno == logging.WARNING
+        assert "fm_broadcast" in warnings[0].getMessage()
 
 
 class TestCaptureNow:
@@ -2179,12 +2229,13 @@ class TestCaptureNow:
     """
 
     @pytest.fixture(autouse=True)
-    def reset_shared_state(self):
+    def reset_shared_state(self) -> Iterator[None]:
+        """Isolate armed flags, bandwidth baselines and the active profile."""
         with shared_state.trigger_state_lock:
             saved_armed = dict(shared_state.trigger_armed)
-            saved_snr = dict(shared_state._trigger_last_snr)
+            saved_values = dict(shared_state._trigger_last_value)
             shared_state.trigger_armed.clear()
-            shared_state._trigger_last_snr.clear()
+            shared_state._trigger_last_value.clear()
         with shared_state.current_band_lock:
             saved_band = dict(shared_state.current_band)
             shared_state.current_band.clear()
@@ -2195,8 +2246,8 @@ class TestCaptureNow:
         with shared_state.trigger_state_lock:
             shared_state.trigger_armed.clear()
             shared_state.trigger_armed.update(saved_armed)
-            shared_state._trigger_last_snr.clear()
-            shared_state._trigger_last_snr.update(saved_snr)
+            shared_state._trigger_last_value.clear()
+            shared_state._trigger_last_value.update(saved_values)
         with shared_state.current_band_lock:
             shared_state.current_band.clear()
             shared_state.current_band.update(saved_band)
@@ -2409,12 +2460,13 @@ class TestRecording:
     """
 
     @pytest.fixture(autouse=True)
-    def reset_shared_state(self):
+    def reset_shared_state(self) -> Iterator[None]:
+        """Isolate armed flags, bandwidth baselines and the active profile."""
         with shared_state.trigger_state_lock:
             saved_armed = dict(shared_state.trigger_armed)
-            saved_snr = dict(shared_state._trigger_last_snr)
+            saved_values = dict(shared_state._trigger_last_value)
             shared_state.trigger_armed.clear()
-            shared_state._trigger_last_snr.clear()
+            shared_state._trigger_last_value.clear()
         with shared_state.current_band_lock:
             saved_band = dict(shared_state.current_band)
             shared_state.current_band.clear()
@@ -2425,8 +2477,8 @@ class TestRecording:
         with shared_state.trigger_state_lock:
             shared_state.trigger_armed.clear()
             shared_state.trigger_armed.update(saved_armed)
-            shared_state._trigger_last_snr.clear()
-            shared_state._trigger_last_snr.update(saved_snr)
+            shared_state._trigger_last_value.clear()
+            shared_state._trigger_last_value.update(saved_values)
         with shared_state.current_band_lock:
             shared_state.current_band.clear()
             shared_state.current_band.update(saved_band)
@@ -2786,23 +2838,37 @@ class TestRecording:
         self,
         scanner: ScanRunner,
     ) -> None:
-        """With fm_broadcast armed, an SNR crossing that would normally
-        fire the auto-trigger must NOT call save_capture while a recording
-        is active (the samples are already being accumulated). After the
-        recording stops, a fresh crossing fires normally — proving
-        check_and_update_trigger_state() kept prev_snr current throughout
-        (no spurious fire on the first cycle after the stop).
+        """Recording suppresses bandwidth captures while keeping the baseline.
 
-        Wait for recorded cycles, then a saved crossing and a later cycle.
+        An initial rise occurs during recording. Stopping while bandwidth
+        stays high must not fire; a later drop and rise fires exactly once.
+        Constant SNR proves the trigger follows bandwidth throughout.
         """
         shared_state.set_trigger_armed("fm_broadcast", True)
-        low = self._fingerprint(10.0)
+        low = self._fingerprint(25.0)
+        low["bandwidth_hz"] = 10_000.0
         high = self._fingerprint(25.0)
+        high["bandwidth_hz"] = 75_000.0
         calls = {"n": 0}
+        observed = {}
 
-        def fake_fingerprint(psd, **kwargs):
+        def fake_fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Stop recording while high, then supply a new bandwidth rise."""
             calls["n"] += 1
-            return low if calls["n"] == 1 else high
+            cycle = calls["n"]
+            if cycle == 3:
+                # The suppressed rise has already updated the baseline.
+                observed["baseline_at_stop"] = (
+                    shared_state.get_last_trigger_value("fm_broadcast")
+                )
+                observed["saves_during_recording"] = mock_save_cap.call_count
+                observed["stop_result"] = scanner.stop_recording()
+            if cycle == 4:
+                # The first post-recording high cycle must not fire.
+                observed["saves_after_stop"] = mock_save_cap.call_count
+            if cycle >= 6:
+                scanner._running = False
+            return low if cycle in (1, 4) else high
 
         with patch(
             "core.pipeline.scanner.features.fingerprint_spectrum",
@@ -2812,39 +2878,24 @@ class TestRecording:
         ) as mock_save_cap, patch(
             "core.pipeline.scanner.save_recording"
         ) as mock_save_rec:
-            # Phase 1: recording active — the 10 -> 25 dB crossing must
-            # not fire the trigger.
             assert scanner.start_recording() == {"status": "ok"}
             scanner._running = True
-            t = threading.Thread(target=scanner._scan_loop, daemon=True)
-            t.start()
             try:
-                wait_until(lambda: len(scanner._record_fingerprints) >= 2)
-                assert scanner._recording is True
-                assert len(scanner._record_fingerprints) >= 2
-                mock_save_cap.assert_not_called()
-
-                # Stop the recording; the mocked save_recording means no
-                # disk write happens.
-                result = scanner.stop_recording()
-                assert result["status"] == "ok"
-                mock_save_rec.assert_called_once()
-
-                # Phase 2: recording over — a fresh crossing fires normally.
-                # prev_snr is 25 from phase 1 (kept current throughout the
-                # recording); the reset sequence starts low again, so the
-                # trigger sees 25 -> 10 (no fire, falling) then 10 -> 25
-                # (fires exactly once).
-                calls["n"] = 0
-                wait_until(
-                    lambda: mock_save_cap.call_count == 1
-                    and calls["n"] >= 3
-                )
+                scanner._scan_loop()
             finally:
                 scanner.stop()
-                t.join(timeout=3)
 
-        assert mock_save_cap.call_count == 1
+        assert observed["baseline_at_stop"] == 75_000.0
+        assert observed["saves_during_recording"] == 0
+        assert observed["stop_result"]["status"] == "ok"
+        assert observed["saves_after_stop"] == 0
+        mock_save_rec.assert_called_once()
+        mock_save_cap.assert_called_once()
+        assert mock_save_cap.call_args.kwargs["fingerprint"]["snr_db"] == 25.0
+        assert (
+            mock_save_cap.call_args.kwargs["fingerprint"]["bandwidth_hz"]
+            == 75_000.0
+        )
 
     def test_concurrent_stop_resets_state_even_on_save_failure(self, scanner):
         """A save_recording failure (e.g. disk full) surfaces as

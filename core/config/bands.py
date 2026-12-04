@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 # signal_threshold_db: per-band detection threshold (dB above noise floor).
 #   Read live by the scan loop (Phase 11) so switching bands applies the
 #   correct threshold without restart.
+# trigger_min_bandwidth_hz: occupied bandwidth required for a rising-edge
+#   auto-capture. Occupancy counts bins above noise floor +
+#   signal_threshold_db, so each minimum only has meaning at the device's
+#   fingerprinting threshold.
+#   Pluto inherits this key through resolve_band_profile; it is not overlaid.
 # All receive-only — AU-legal bands only.
 # NOTE: fm_broadcast and adsb are calibrated for the telescopic whip antenna.
 # Other bands (aviation, acars, ais, aprs, ism) need revalidation in future phases.
@@ -29,6 +34,10 @@ BAND_PROFILES: dict = {
         "signal_threshold_db": 21.0,   # Calibrated live FM Adelaide, telescopic whip, lna=24/vga=26
         "crop_half_width_hz":  112_500,
         "burst_use_wide_window": True,
+        # PROVISIONAL pending rf#72 field session: one station read about
+        # 199-252 kHz at 27 dB; this profile uses 21.0 dB. Empty-FM bandwidth
+        # is unknown. Occupancy is counted above noise floor + that threshold.
+        "trigger_min_bandwidth_hz": 50_000,
         # PLACEHOLDER-VERIFIED: real house capture 2026-07-13 (whip antenna,
         # diagnose_threshold.py --band fm_broadcast) showed true single-station
         # bandwidth converging toward ~200-230 kHz at threshold=27 dB across 4
@@ -60,6 +69,11 @@ BAND_PROFILES: dict = {
         "lna_gain_db":         24,
         "vga_gain_db":         26,
         "signal_threshold_db": 18.0,    # Calibrated: telescopic whip, 2026-06-24, diagnose_threshold.py x2 runs
+        # PROVISIONAL pending rf#72 field session: no APRS signal measurement
+        # exists. This is a guess of about 8 bins inside the 25 kHz crop
+        # window,
+        # counted above noise floor + the profile's 18.0 dB threshold.
+        "trigger_min_bandwidth_hz": 8_000,
         "crop_half_width_hz":  12_500,
         # PLACEHOLDER-VERIFIED (band plan only, not a live-signal capture): WIA
         # Australian Amateur Band Plan confirms 25 kHz FM channel spacing on 2m.
@@ -87,6 +101,10 @@ BAND_PROFILES: dict = {
         "lna_gain_db":         24,
         "vga_gain_db":         26,
         "signal_threshold_db": 3.0,   # Calibrated: telescopic whip, 2026-06-24, diagnose_threshold.py x2 runs
+        # PROVISIONAL pending rf#72 field session: the only real LoRa reading
+        # was 48,000-68,000 Hz on Pluto at 3.0 dB; no empty-ISM measurement
+        # exists. Occupancy is counted above noise floor + that threshold.
+        "trigger_min_bandwidth_hz": 20_000,
         "crop_half_width_hz":  250_000,
         # PLACEHOLDER — NOT field-verified, genuinely uncertain. AU915 uses a
         # mix of 125 kHz channels (64 of them) and 500 kHz channels (8 of them);
@@ -105,6 +123,14 @@ BAND_PROFILES: dict = {
         # HackRF field session was inconclusive. See docs/TECH_DEBT.md HIGH-01.
         # Pluto uses 10.0 dB.
         "signal_threshold_db": 3.0,
+        # PROVISIONAL pending rf#72 field session: Pluto only, at its 10.0 dB
+        # threshold, empty sky read 4,883 Hz (5 bins) and the best real
+        # aircraft
+        # run 901,367 Hz (docs/TECH_DEBT.md). Occupancy is counted above noise
+        # floor + signal_threshold_db. HackRF uses the 3.0 dB placeholder;
+        # its bandwidth is uncalibrated (HIGH-01: 96,000-540,000 Hz with no
+        # clean burst shape), so this minimum may fire on noise on HackRF.
+        "trigger_min_bandwidth_hz": 50_000,
         "crop_half_width_hz":  900_000,
         # ADS-B is the only burst-flagged band: squitters are ~120 us
         # pulses at roughly 1% duty cycle, so the averaged trace
@@ -296,6 +322,7 @@ def resolve_band_profile(band_key: str, device: str) -> dict:
 
     - The base is a copy of ``BAND_PROFILES[band_key]``, which supplies
       center_freq_hz, crop_half_width_hz, burst_use_wide_window,
+      trigger_min_bandwidth_hz,
       lna_gain_db, vga_gain_db and any other band keys Pluto's dict
       deliberately lacks.
     - For ``device == "plutosdr"`` on a Pluto-supported band, ONLY

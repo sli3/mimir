@@ -122,15 +122,15 @@ def handle_set_focus(data: dict) -> None:
 
 @_server.socketio.on("set_capture_trigger")
 def handle_set_capture_trigger(data):
-    """Arm or disarm the SNR-edge auto-capture trigger for a band.
+    """Arm or disarm the bandwidth-edge auto-capture trigger for a band.
 
     Independent of set_focus_frequency: this handler does NOT touch
     shared_state.current_band or the scanner focus.
     It only flips the per-band armed flag in shared_state. The scan loop
     (core/pipeline/scanner.py) consults that flag on every cycle and,
-    when the band's measured SNR crosses its calibrated
-    signal_threshold_db from below, saves a SigMF capture of the raw IQ
-    samples.
+    when the band's occupied bandwidth crosses its provisional
+    trigger_min_bandwidth_hz from below, saves a SigMF capture of the raw
+    IQ samples. Occupancy is measured above noise floor + signal_threshold_db.
 
     Defensive by design, mirroring handle_set_focus: a malformed browser
     message must never crash the socket thread. An unknown or
