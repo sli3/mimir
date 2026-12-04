@@ -96,17 +96,20 @@ class AdsbSubscriber:
         self._thread.start()
 
     def stop(self) -> None:
-        """Signal the decode thread to stop and wait for it to exit.
+        """Signal shutdown, join the decode thread, then harvest positions.
 
         Calls ``flush()`` on the decoder to harvest any bootstrap-held
         ADS-B CPR positions that have accumulated but not yet been
         emitted, and broadcasts each harvested message via
-        ``broadcast_fn`` and ``scan_result_fn`` before stopping.
+        ``broadcast_fn`` and ``scan_result_fn`` after the join, even if the
+        thread was never started. The join waits up to 2.0 seconds; if it
+        times out, the final harvest can still overlap a running decode
+        thread.
         """
-        self._harvest_and_broadcast()
         self._running = False
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+        self._harvest_and_broadcast()
 
     def _harvest_and_broadcast(self) -> None:
         """Flush the decoder and broadcast each harvested message.
@@ -117,8 +120,9 @@ class AdsbSubscriber:
         Both paths must produce the identical payload shape: bearing
         tracker update first, then attach bearing/range fields, then
         broadcast and scan_result callbacks.
-        The existing TD-48-1 stop() race with the decode thread is accepted;
-        this helper adds no lock.
+        Shutdown harvest follows the decode thread join. If the join times
+        out, this helper can still overlap the running decode thread; no
+        lock is taken.
         """
         harvested = self._decoder.flush()
         for msg in harvested:

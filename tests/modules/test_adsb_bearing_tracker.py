@@ -11,8 +11,8 @@ from modules.adsb.bearing_tracker import (
     initial_bearing_deg,
 )
 from modules.adsb.constants import (
-    ADELAIDE_LAT,
-    ADELAIDE_LON,
+    RECEIVER_LAT,
+    RECEIVER_LON,
     AIRCRAFT_EXPIRY_SEC,
     MAX_AIRCRAFT,
 )
@@ -50,8 +50,8 @@ class TestInitialBearing:
     def test_due_west(self):
         assert initial_bearing_deg(0.0, 0.0, 0.0, -1.0) == pytest.approx(270.0)
 
-    def test_adelaide_to_eastern_airspace(self):
-        """Target about one degree of longitude east of the receiver constants.
+    def test_adelaide_to_eastern_airspace(self) -> None:
+        """Use the receiver constants for a target about one degree east.
 
         Its latitude is nearly the same, slightly south of the receiver.
         The initial great-circle bearing is a little over 90 deg, just
@@ -59,7 +59,7 @@ class TestInitialBearing:
         starts out heading towards the South Pole. The assertion keeps
         a 1 deg tolerance around 90.29 deg.
         """
-        bearing = initial_bearing_deg(ADELAIDE_LAT, ADELAIDE_LON, -34.93, 139.60)
+        bearing = initial_bearing_deg(RECEIVER_LAT, RECEIVER_LON, -34.93, 139.60)
         assert 80.0 < bearing < 120.0
         assert bearing == pytest.approx(90.29, abs=1.0)
 
@@ -148,6 +148,43 @@ class TestBearingTracker:
         tracker = BearingTracker()
         assert tracker.update(make_msg(lat=None)) is None
 
+    @pytest.mark.parametrize(
+        ("first_naive", "second_naive"),
+        [(True, False), (False, True), (True, True)],
+        ids=["naive-then-aware", "aware-then-naive", "naive-only"],
+    )
+    def test_naive_timestamps_are_treated_as_utc(
+        self, first_naive: bool, second_naive: bool,
+    ) -> None:
+        """Mixed or naive UTC pairs yield the correct rate and aware state.
+
+        Reports preserve each message's original timestamp, including its
+        timezone awareness, rather than exposing the normalised state time.
+        """
+        tracker = BearingTracker()
+        first_ts = BASE_TS.replace(tzinfo=None) if first_naive else BASE_TS
+        second_ts = BASE_TS + timedelta(seconds=10)
+        if second_naive:
+            second_ts = second_ts.replace(tzinfo=None)
+        first_msg = make_msg(lat=-34.0, lon=139.0, ts=first_ts)
+        second_msg = make_msg(lat=-33.9, lon=139.1, ts=second_ts)
+
+        first_report = tracker.update(first_msg)
+        assert first_report is not None
+        assert first_report.timestamp is first_msg.timestamp
+        assert tracker._state[first_report.icao][1] == BASE_TS
+        report = tracker.update(second_msg)
+
+        assert report is not None
+        expected_rate = angular_diff_deg(
+            report.bearing_deg, first_report.bearing_deg,
+        ) / 10.0
+        assert report.delta_r_deg_per_sec == pytest.approx(expected_rate)
+        assert report.timestamp is second_msg.timestamp
+        assert first_msg.timestamp is first_ts
+        assert second_msg.timestamp is second_ts
+        assert tracker._state[report.icao][1] == BASE_TS + timedelta(seconds=10)
+
     def test_none_longitude_returns_none(self):
         tracker = BearingTracker()
         assert tracker.update(make_msg(lon=None)) is None
@@ -226,6 +263,28 @@ class TestBearingTracker:
         assert len(tracker._state) == MAX_AIRCRAFT  # capped, not exceeded
         assert "AC0000" not in tracker._state  # oldest-timestamp icao evicted
         assert "NEWEST" in tracker._state  # newest arrival retained
+
+    @pytest.mark.parametrize("order", ["ascending", "descending", "rotated"])
+    def test_tied_oldest_evicts_smallest_icao(self, order: str) -> None:
+        """Evict the smallest tied oldest ICAO regardless of insertion order."""
+        tracker = BearingTracker()
+        keys = [f"AC{i:04d}" for i in range(MAX_AIRCRAFT - 1)]
+        keys.append("000000")
+        if order == "descending":
+            keys.reverse()
+        elif order == "rotated":
+            keys = keys[1:] + keys[:1]
+        for key in keys:
+            # The smallest key overall is newer and must survive eviction.
+            timestamp = BASE_TS + timedelta(seconds=key == "000000")
+            tracker.update(make_msg(icao=key, ts=timestamp))
+        assert len(tracker._state) == MAX_AIRCRAFT
+
+        tracker.update(make_msg(icao="FFFFFF", ts=BASE_TS + timedelta(seconds=2)))
+
+        assert len(tracker._state) == MAX_AIRCRAFT
+        assert "AC0000" not in tracker._state
+        assert set(tracker._state) == (set(keys) - {"AC0000"}) | {"FFFFFF"}
 
     def test_update_existing_icao_at_capacity_does_not_evict(self):
         """Updating an already-tracked icao at capacity must not trigger eviction."""

@@ -1,6 +1,6 @@
 """Bearing / delta-r tracker for decoded ADS-B aircraft.
 
-Computes the geometric great-circle initial bearing from the fixed Adelaide
+Computes the geometric great-circle initial bearing from the fixed
 receiver position to each aircraft's self-reported ADS-B position, and the
 rate of change of that bearing (delta-r) between successive reports.
 
@@ -46,9 +46,9 @@ Design note:
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
-from modules.adsb.constants import ADELAIDE_LAT, ADELAIDE_LON, AIRCRAFT_EXPIRY_SEC, MAX_AIRCRAFT
+from modules.adsb.constants import RECEIVER_LAT, RECEIVER_LON, AIRCRAFT_EXPIRY_SEC, MAX_AIRCRAFT
 from modules.adsb.message import AdsbMessage
 
 
@@ -152,10 +152,11 @@ class BearingTracker:
     and performs no radio operations.
     """
 
-    def __init__(self, ref_lat_deg: float = ADELAIDE_LAT, ref_lon_deg: float = ADELAIDE_LON) -> None:
+    def __init__(self, ref_lat_deg: float = RECEIVER_LAT, ref_lon_deg: float = RECEIVER_LON) -> None:
+        """Initialise empty tracking state at the receiver reference position."""
         self._ref_lat_deg = ref_lat_deg
         self._ref_lon_deg = ref_lon_deg
-        # icao_key -> (bearing_deg, timestamp)
+        # icao_key -> (bearing_deg, timezone-aware timestamp)
         self._state: dict[str, tuple[float, datetime]] = {}
 
     def update(self, msg: AdsbMessage) -> BearingReport | None:
@@ -173,17 +174,31 @@ class BearingTracker:
             the message carries no position.
 
         Range is computed here in the backend rather than in the frontend:
-        ``ADELAIDE_LAT`` / ``ADELAIDE_LON`` are the single source of truth
+        ``RECEIVER_LAT`` / ``RECEIVER_LON`` are the single source of truth
         for the receiver position, and duplicating them in JS would create
         a second source of truth that could silently disagree if the
         receiver ever moves.
+
+        Naive message timestamps are treated as UTC for all state and rate
+        calculations; stored timestamps are always timezone-aware. The
+        report retains the message's original timestamp unchanged.
+        Eviction must precede the prior-reading lookup so an aircraft whose
+        last reading has expired is treated as fresh and yields no rate
+        (see ``test_expired_aircraft_treated_as_fresh``).
         """
         # Short-circuit before any trigonometry — never feed None into
         # math.sin / math.cos.
         if msg.latitude is None or msg.longitude is None:
             return None
 
-        self._evict_stale(msg.timestamp)  # eviction-first ensures expired aircraft are treated as fresh (see test_expired_aircraft_treated_as_fresh)
+        now = msg.timestamp
+        # Treat naive timestamps as UTC without altering the message.
+        if now.utcoffset() is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+        # Evict before looking up the prior reading: an expired aircraft
+        # must be fresh, with no rate (test_expired_aircraft_treated_as_fresh).
+        self._evict_stale(now)
 
         bearing = initial_bearing_deg(self._ref_lat_deg, self._ref_lon_deg, msg.latitude, msg.longitude)
         range_nm = great_circle_distance_nm(self._ref_lat_deg, self._ref_lon_deg, msg.latitude, msg.longitude)
@@ -193,8 +208,7 @@ class BearingTracker:
         prev = self._state.get(icao_key)
         if prev is not None:
             prev_bearing, prev_ts = prev
-            elapsed_sec = (msg.timestamp - prev_ts).total_seconds()
-            # Assumes tz-aware timestamps from AdsbMessage decoder.
+            elapsed_sec = (now - prev_ts).total_seconds()
             if elapsed_sec > 0:
                 delta_r = angular_diff_deg(bearing, prev_bearing) / elapsed_sec
             # elapsed_sec <= 0 means a duplicate or out-of-order message:
@@ -202,8 +216,8 @@ class BearingTracker:
             # message is not older than the stored one, so a stale reading
             # never rolls back a more-recent one.
 
-        if prev is None or msg.timestamp >= prev[1]:
-            self._insert(icao_key, bearing, msg.timestamp)
+        if prev is None or now >= prev[1]:
+            self._insert(icao_key, bearing, now)
 
         return BearingReport(
             icao=icao_key,
@@ -216,11 +230,10 @@ class BearingTracker:
     def _insert(self, icao_key: str, bearing: float, timestamp: datetime) -> None:
         """Store a reading, dropping the oldest entry if at capacity.
 
-        On tied timestamps, the eviction choice depends on dict insertion order.
-        Acceptable for a display aid.
+        On tied oldest timestamps, evict the smallest ICAO key string.
         """
         if icao_key not in self._state and len(self._state) >= MAX_AIRCRAFT:
-            oldest_key = min(self._state, key=lambda k: self._state[k][1])
+            oldest_key = min(self._state, key=lambda k: (self._state[k][1], k))
             del self._state[oldest_key]
         self._state[icao_key] = (bearing, timestamp)
 

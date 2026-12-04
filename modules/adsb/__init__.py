@@ -8,8 +8,8 @@ Jurisdiction: AU / SA.  Authority: ACMA.
 """
 
 from modules.adsb.constants import (
-    ADELAIDE_LAT,
-    ADELAIDE_LON,
+    RECEIVER_LAT,
+    RECEIVER_LON,
     AIRCRAFT_EXPIRY_SEC,
     AU_ADSB_FREQUENCY_HZ,
     DATA_BITS,
@@ -34,8 +34,8 @@ __all__ = [
     "AdsbMessage",
     "AU_ADSB_FREQUENCY_HZ",
     "FREQ_TOLERANCE_HZ",
-    "ADELAIDE_LAT",
-    "ADELAIDE_LON",
+    "RECEIVER_LAT",
+    "RECEIVER_LON",
     "MAX_AIRCRAFT",
     "AIRCRAFT_EXPIRY_SEC",
     "PREAMBLE_THRESHOLD",

@@ -200,6 +200,35 @@ class TestAdsbSubscriber:
         time.sleep(0.1)
         assert not sub._thread.is_alive()
 
+    def test_stop_flushes_after_decode_thread_exits(self) -> None:
+        """The final decoder flush observes shutdown and a joined worker."""
+        sub = AdsbSubscriber(broadcast_fn=lambda msg: None)
+        observed: list[tuple[bool, bool]] = []
+
+        def flush_spy() -> list[AdsbMessage]:
+            """Record worker lifecycle state at the final decoder flush."""
+            assert sub._thread is not None
+            observed.append((sub._running, sub._thread.is_alive()))
+            return []
+
+        sub._decoder.flush = flush_spy
+        sub.start()
+        sub.stop()
+
+        assert observed == [(False, False)]
+
+    def test_stop_harvests_without_starting_thread(self) -> None:
+        """A never-started subscriber still performs its final decoder flush."""
+        sub = AdsbSubscriber(broadcast_fn=lambda msg: None)
+        flush = MagicMock(return_value=[])
+        sub._decoder.flush = flush
+
+        sub.stop()
+
+        assert sub._thread is None
+        assert sub._running is False
+        flush.assert_called_once_with()
+
     def test_register_iq_subscriber_adds_to_list(self):
         """ScanRunner.register_iq_subscriber appends the subscriber."""
         device = MockDevice()

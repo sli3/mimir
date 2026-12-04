@@ -32,8 +32,8 @@ STATS_LOG_INTERVAL_SEC: float = 60.0
 # AdsbSubscriber (modules/adsb/subscriber.py) attaches them to the
 # SocketIO payload at every broadcast, and the dashboard renders them
 # directly.
-ADELAIDE_LAT: float = -34.92290
-ADELAIDE_LON: float = 138.61047
+RECEIVER_LAT: float = -34.92290
+RECEIVER_LON: float = 138.61047
 
 # Aircraft table retention
 MAX_AIRCRAFT: int = 30
