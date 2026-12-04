@@ -502,8 +502,13 @@ Stop immediately, report to Prin, and do not work around it:
 - Any TX or AU-law finding from any source, or `tests/test_no_transmit.py`
   failing
 - The PROTECTED FILE CHECK or REVIEW CHECK finds a change it should not
-- `@plan-reviewer` raises a ❌ BLOCKER, or cannot be reached when the next
-  step would be delegating a change
+- `@plan-reviewer` raises a ❌ BLOCKER about TX, AU law, a protected file,
+  scope beyond the task, or the approach itself; any ❌ BLOCKER on a plan
+  already revised once; or `@plan-reviewer` cannot be reached when the next
+  step would be delegating a change. A ❌ BLOCKER about a wrong claim or a
+  missing detail in pm's own plan (for example a test the plan breaks)
+  allows one revised plan, sent back to `@plan-reviewer` with the blocker
+  quoted; the report names the blocker and the revision.
 - Tests still failing after 3 fix-loop iterations
 - Any agent's output contradicts `AGENTS.md`
 - A PM-audit re-entry fails on its single allowed retry

@@ -86,7 +86,8 @@ Before calling it, establish prior session context:
 
 Send `@plan-reviewer` your proposed approach, the "Prior session context"
 block, and an explicit **`Scope confirmed: <file list>`** line naming every
-file the build will touch. Wait. A ❌ BLOCKER → hard stop.
+file the build will touch. Wait. A ❌ BLOCKER → hard stop, except the one plan revision that pm's
+HARD STOP CONDITIONS allow.
 
 ### STEP 2 — CODE
 
