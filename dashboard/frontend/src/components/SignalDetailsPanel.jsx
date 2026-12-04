@@ -20,6 +20,8 @@ function isLegalStatus(status) {
 /**
  * Render signal details as a glass cockpit card with legal statuses coloured green.
  * Use the shared label size for row labels, status badges and operator markers.
+ * Show SDR LOST for explicit NOT_RESPONDING or DISCONNECTED receiver statuses.
+ * Keep ACTIVE/IDLE when status is missing to avoid a lost badge on fresh loads.
  * Props: displayed, systemStats, scanResults, operatorState, operatorConfig,
  * aiReasoning, operatorTooltipVisible, setOperatorTooltipVisible, operatorFocused,
  * setOperatorFocused.
@@ -38,12 +40,16 @@ export default function SignalDetailsPanel({
 }) {
   return (
     <div className="gc-card gc-details-card">
-      {/* Card title and the current signal status. */}
+      {/* Explicit receiver loss takes priority over the current signal status. */}
       <div className="gc-card-header">
         <span className="gc-card-title" style={{ color: 'var(--text-dim)' }}>
           Signal details
         </span>
-          {displayed.signal_type != null ? (
+          {systemStats?.hackrf_status === 'NOT_RESPONDING' || systemStats?.hackrf_status === 'DISCONNECTED' ? (
+            <div className="gc-badge" style={{ border: '1px solid var(--neon-amber)', color: 'var(--neon-amber)' }}>
+              ◆ <span>SDR LOST</span>
+            </div>
+          ) : displayed.signal_type != null ? (
             <div className="gc-badge gc-badge-alert gc-active-badge" style={{ border: '1px solid #ff4444', color: '#ff4444' }}>
               ◆ <span>ACTIVE</span>
             </div>

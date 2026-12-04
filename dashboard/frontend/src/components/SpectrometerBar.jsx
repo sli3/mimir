@@ -7,6 +7,7 @@ import { smoothSpectrum } from '../utils/spectrumSmoothing.js'
 
 const SAMPLE_RATE_HZ = 2_000_000
 const MHZ_GUTTER = 18
+const MIN_SPAN_DB = 30
 
 /** Select the newest spectrum row matching the focused frequency tolerance. */
 function findLatestSpectrum(spectrumUpdates, focusedFreq) {
@@ -24,6 +25,7 @@ function findLatestSpectrum(spectrumUpdates, focusedFreq) {
 /** Draw a time-smoothed DPR-scaled spectrum and display-only crosshair aligned with the waterfall.
  *  The line rises fast (about 0.05 s) and falls slowly (about 0.5 s).
  *  The plot spans the canvas width with backed dB labels inside the plot.
+ *  Extend the rounded power axis upwards to span at least 30 dB, even on quiet bands.
  *  thresholdDb is dB above the raw noise floor; its drawn line is an estimate.
  *  Clear the crosshair on a band change. */
 export default function SpectrometerBar({ spectrumUpdates, focusedFreq, thresholdDb = null }) {
@@ -122,8 +124,9 @@ export default function SpectrometerBar({ spectrumUpdates, focusedFreq, threshol
     const minLevel = Math.min(...levels, thresholdLevel ?? Infinity)
     const maxLevel = Math.max(...levels, thresholdLevel ?? -Infinity)
     const minDb = Math.floor(minLevel / 10) * 10
-    const maxDb = Math.max(minDb + 10, Math.ceil(maxLevel / 10) * 10)
-    /** Map a power value to CSS plot height using the rounded dB range. */
+    // Extend upwards from the rounded minimum to keep at least a 30 dB span.
+    const maxDb = Math.max(minDb + MIN_SPAN_DB, Math.ceil(maxLevel / 10) * 10)
+    /** Map power to CSS plot height using the rounded range of at least 30 dB. */
     const toY = (value) => plotBottom - ((value - minDb) / (maxDb - minDb)) * plotHeight
 
     // Draw dB grid lines at 10 dB, using 20 dB when vertical spacing is tight.

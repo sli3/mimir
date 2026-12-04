@@ -180,13 +180,29 @@ describe('SpectrometerBar', () => {
     expect(ctx.quadraticCurveTo.mock.calls.at(-1)).toEqual([299, 162, 300, 162])
     expect(ctx.lineTo).toHaveBeenCalledWith(0, 162)
 
-    // The dashed threshold segment must also span both canvas edges.
+    // The threshold spans both canvas edges at 5 dB above the -50..-20 axis floor.
     const dashIndex = ctx.setLineDash.mock.calls.findIndex(([dash]) => dash[0] === 6)
     const dashOrder = ctx.setLineDash.mock.invocationCallOrder[dashIndex]
     const thresholdMove = ctx.moveTo.mock.calls.find((_, i) => ctx.moveTo.mock.invocationCallOrder[i] > dashOrder)
     const thresholdEnd = ctx.lineTo.mock.calls.find((_, i) => ctx.lineTo.mock.invocationCallOrder[i] > dashOrder)
-    expect(thresholdMove).toEqual([0, 85])
-    expect(thresholdEnd).toEqual([300, 85])
+    expect(thresholdMove[0]).toBe(0)
+    expect(thresholdMove[1]).toBeCloseTo(162 - 5 / 30 * 154)
+    expect(thresholdEnd[0]).toBe(300)
+    expect(thresholdEnd[1]).toBeCloseTo(162 - 5 / 30 * 154)
+  })
+
+  it('draws a 30 dB axis for a quiet row without a threshold', () => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    render(<SpectrometerBar
+      spectrumUpdates={[{ center_freq_hz: 98_000_000, psd_db: new Array(8).fill(-75) }]}
+      focusedFreq={98_000_000}
+    />)
+
+    // A quiet -75 dB row rounds down to -80 and extends upwards to -50 dB.
+    const labels = ctx.fillText.mock.calls.filter(([text]) => /^-?\d+$/.test(text))
+    expect(labels.map(([text]) => text)).toEqual(['-80', '-70', '-60', '-50'])
+    expect(ctx.setLineDash).not.toHaveBeenCalledWith([6, 4])
   })
 
   it('backs dB labels inside the plot and keeps them clear of the MHz row', () => {
