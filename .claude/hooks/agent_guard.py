@@ -53,6 +53,12 @@ pm's file writes (Edit, Write, MultiEdit, NotebookEdit), and nothing else:
     out. If the folder does not exist, every vault write is blocked.
     pm may also list that folder with plain `ls` (flags -1, -l, -t only),
     because Claude Code no longer has a Glob tool.
+    pm may also list that folder with plain `ls` (flags -1, -l, -t only),
+    because Claude Code no longer has a Glob tool.
+  * the agentic library, LIBRARY_PM_DIR (~/Repository/agentic-library, outside
+    the repo): the same rules as the vault folder (Markdown only, Write for new
+    notes, targeted Edit for existing ones, plain ls), and never inside its
+    .git folder.
 
 Commits: pm commits on its own at the end of a build, but only with -m
 messages, only what it staged by explicit path, and never a guard-rail file
@@ -107,6 +113,9 @@ LEGAL_REFERENCE = "docs/au-legal-reference.md"
 MEMO_DIR = ".session-memos/"
 # Built from the home directory, so no user name is hard-coded (the repo is public).
 VAULT_PM_DIR = Path.home() / "Repository/Vault/Projects/Mimir"
+# Prin's agentic library repo (outside this repo): pm reads it and writes Markdown
+# there under the same rules as the vault. Never inside its .git folder.
+LIBRARY_PM_DIR = Path.home() / "Repository/agentic-library"
 
 # Git. Global options that take a separate value, so the subcommand after them
 # is still found (`git -C . push`, `git -c x=y push`).
@@ -203,6 +212,21 @@ _CAPTURE = r"data/captures/capture_\d+hz_\d{8}_\d{6}\.sigmf-meta"
 DEMO_SERVER_START = re.compile(
     r"env PYTHONPATH=\. \.venv-scan/bin/python -s scan\.py --demo "
     rf"--demo-files {_CAPTURE}(?: --demo-files-adsb {_CAPTURE})?"
+)
+# pm's git commands in the agentic library (Prin's private second brain). Only
+# these exact forms match: a short status, a fast-forward-only pull, staging
+# named Markdown files, a plain -m commit, and a push of main to origin. No
+# options, globs, dot-folders (.git) or paths outside the library can match.
+_LIB = re.escape(str(LIBRARY_PM_DIR))
+_LIB_MD = r"(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.md"
+LIBRARY_GIT = re.compile(
+    rf"git -C {_LIB} (?:"
+    r"status --short"
+    r"|pull --ff-only origin main"
+    rf"|add -- {_LIB_MD}(?: {_LIB_MD})*"
+    r'|commit -m "[^"\\$`\n]+"'
+    r"|push origin main"
+    r")"
 )
 BASH_EXACT = {
     PM: ("rm -rf .playwright-mcp", DEV_SERVER_PROBE, DEV_SERVER_START, "graft build"),
@@ -833,6 +857,22 @@ def vault_relative(raw_path: str) -> str | None:
         return None
 
 
+def library_relative(raw_path: str) -> str | None:
+    """Return an absolute path relative to LIBRARY_PM_DIR, or None if outside it.
+
+    Same rules as vault_relative (absolute paths only, resolved first, fail
+    closed if the folder is missing). Anything in the library's .git folder
+    counts as outside, so pm can never touch its git internals.
+    """
+    path = Path(raw_path)
+    if not path.is_absolute() or not LIBRARY_PM_DIR.exists():
+        return None
+    try:
+        rel = path.resolve().relative_to(LIBRARY_PM_DIR.resolve()).as_posix()
+    except ValueError:
+        return None
+    return None if rel == ".git" or rel.startswith(".git/") else rel
+
 def code_writer_may_edit(rel: str) -> bool:
     """Return True if code-writer may edit this project-relative path."""
     parts = rel.split("/")
@@ -894,26 +934,31 @@ def check_file_tool(agent: str, tool: str, tool_input: dict, project_dir: Path) 
 
     if agent == PM:
         vrel = vault_relative(raw)
+        label = "vault"
+        if vrel is None:
+            vrel = library_relative(raw)
+            label = "library"
         if vrel is not None:
-            # pm's vault folder: Markdown notes only, new ones with Write, existing
-            # ones with targeted Edit, both checked on the resolved path.
+            # pm's vault folder or the agentic library: Markdown notes only, new
+            # ones with Write, existing ones with targeted Edit, both checked on
+            # the resolved path.
             if tool not in ("Edit", "Write"):
-                block(f"pm may use only Edit or Write in its vault folder, not {tool}")
+                block(f"pm may use only Edit or Write in its {label} folder, not {tool}")
             if not vrel.endswith(".md"):
-                block("pm may write only Markdown (.md) notes in its vault folder")
+                block(f"pm may write only Markdown (.md) notes in its {label} folder")
             target = Path(raw).resolve()
             if tool == "Write":
                 if target.exists():
-                    block(f"vault note {vrel} already exists; change it with a targeted Edit, never overwrite")
+                    block(f"{label} note {vrel} already exists; change it with a targeted Edit, never overwrite")
                 return
             if not target.is_file():
-                block(f"vault note {vrel} does not exist; create it with Write")
-            reason = targeted_edit_problem(tool_input, target, f"vault note {vrel}")
+                block(f"{label} note {vrel} does not exist; create it with Write")
+            reason = targeted_edit_problem(tool_input, target, f"{label} note {vrel}")
             if reason:
                 block(reason)
             return
         if rel is None:
-            block("pm may only write inside .session-memos/, README.md, docs/ and its vault folder (VAULT_PM_DIR)")
+            block("pm may only write inside .session-memos/, README.md, docs/, its vault folder (VAULT_PM_DIR) and the agentic library (LIBRARY_PM_DIR)")
         if rel.startswith(MEMO_DIR) and tool in ("Edit", "Write"):
             if not rel.endswith(".md"):
                 block("pm may write only Markdown (.md) files in .session-memos/")
@@ -931,7 +976,7 @@ def check_file_tool(agent: str, tool: str, tool_input: dict, project_dir: Path) 
             if reason:
                 block(reason)
             return
-        block(f"pm may not edit {rel}; only .session-memos/, README.md, docs/**/*.md and its vault folder")
+        block(f"pm may not edit {rel}; only .session-memos/, README.md, docs/**/*.md, its vault folder and the agentic library")
 
 
 def names_secret(command: str) -> bool:
@@ -1434,12 +1479,13 @@ PM_VAULT_LS_FLAGS = frozenset({"-1", "-l", "-t"})
 
 def pm_vault_ls_ok(words: list[str]) -> bool:
     """True if words is `ls` with only PM_VAULT_LS_FLAGS and at least one path,
-    and every path is absolute and resolves inside VAULT_PM_DIR (vault_relative
-    is not None). Anything else -> False.
+    and every path is absolute and resolves inside VAULT_PM_DIR or
+    LIBRARY_PM_DIR (vault_relative or library_relative is not None). Anything
+    else -> False.
 
     A bare `ls` (no path) lists the repo and stays on the normal rule. Paths are
-    resolved by vault_relative, so a symlink or ../ that leads out is refused,
-    and a missing vault folder refuses everything (fail closed).
+    resolved first, so a symlink or ../ that leads out is refused, the library's
+    .git folder is refused, and a missing folder refuses everything (fail closed).
     """
     if words[:1] != ["ls"]:
         return False
@@ -1452,7 +1498,7 @@ def pm_vault_ls_ok(words: list[str]) -> bool:
             paths.append(word)
     if not paths:
         return False
-    return all(vault_relative(path) is not None for path in paths)
+    return all(vault_relative(p) is not None or library_relative(p) is not None for p in paths)
 
 
 def check_pm_git(segments: list[list[str]], project_dir: Path) -> None:
@@ -1489,6 +1535,8 @@ def check_bash(agent: str, command: str, project_dir: Path) -> None:
     if command.strip() in BASH_EXACT.get(agent, ()):
         return
     if agent == PM and DEMO_SERVER_START.fullmatch(command.strip()):
+        return
+    if agent == PM and LIBRARY_GIT.fullmatch(command.strip()):
         return
     try:
         segments = strict_lex(command)
@@ -1717,7 +1765,8 @@ def main() -> None:
 
     if tool in SHELL_TOOLS:
         command = str(tool_input.get("command", ""))
-        if not (agent == PM and DEMO_SERVER_START.fullmatch(command.strip())):
+        if not (agent == PM and (DEMO_SERVER_START.fullmatch(command.strip())
+                                 or LIBRARY_GIT.fullmatch(command.strip()))):
             check_every_session_bash(command)
     if tool.startswith(HINDSIGHT_PREFIX):
         check_hindsight(agent, tool)

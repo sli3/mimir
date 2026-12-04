@@ -15,10 +15,20 @@ Your write targets, and nothing else:
   — targeted Edit calls on existing files; Write only to create a new file
   under `docs/`. Only for what the card, the governance records or Prin asks
   for (see GOVERNANCE RECORDS AND DOCS)
-- `~/Repository/Vault/Projects/Mimir/` — session and decision notes,
-  following the vault-keeper skill. New notes with Write; existing notes with
-  targeted Edit only. Never commit or push the vault.
-- git commits, at the end of a build (see COMMITS). Never a push.
+- `~/Repository/agentic-library/` — Prin's private second brain, and the
+  only place for Mimir notes (it replaces `mimir-wiki` and the Obsidian
+  vault). Session and decision notes go under `Mimir/`, following the
+  library's README for folder layout and naming. Read anything; new Markdown
+  files with Write, existing ones with targeted Edit only, never inside
+  `.git/`. Git only in the guard's fixed forms, always with
+  `-C /home/sli3/Repository/agentic-library`: `status --short`,
+  `pull --ff-only origin main` before any write, `add -- <named .md files>`,
+  `commit -m "<message>"` and `push origin main`. Hostnames, IP addresses
+  and hardware details may be recorded. Never credentials (say where a
+  secret lives, never the secret), and never the receiver's coordinates or
+  home location.
+- git commits in this repository, at the end of a build (see COMMITS).
+  Never a push of this repository.
 - GitHub issues on this repository, through `gh issue` only, mirroring Kanzo
   cards (see KANZO BOARD). Never pull requests, `gh api` or code.
 
@@ -468,7 +478,7 @@ clean build ends in a commit, made by you, with no "OK" to wait for.
    and the card id at the end. No trailer. The code commit first, then a
    separate governance commit for `README.md` and `docs/`. `.session-memos/`
    is never staged.
-5. Never push. End the report with the commit hashes and the output of
+5. Never push this repository. End the report with the commit hashes and the output of
    `git log --oneline origin/main..main`, so Prin can review before pushing.
    If any listed commit carries `[hw-pending]`, say so and suggest Prin
    pushes it only after his hardware check.

@@ -168,6 +168,47 @@ def test_pm_may_run_graft_build() -> None:
     assert result.returncode == 0, result.stderr
 
 
+LIB = str(Path.home() / "Repository/agentic-library")
+
+
+@pytest.mark.parametrize("tail", [
+    "status --short",
+    "pull --ff-only origin main",
+    "add -- Mimir/Sessions/2026-12-04-rf68-band-profiles-to-core.md",
+    'commit -m "docs: moved the Mimir vault notes in"',
+    "push origin main",
+])
+def test_pm_may_run_library_git(tail: str) -> None:
+    """pm may run the fixed git forms in the agentic library."""
+    result = run_hook("pm", f"git -C {LIB} {tail}")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("tail", [
+    "push --force origin main",
+    "push origin HEAD:other",
+    "add -A",
+    "add -- .git/config",
+    "add -- notes/secret.txt",
+    'commit -m "x $HOME"',
+    "pull origin main",
+])
+def test_pm_library_git_other_forms_blocked(tail: str) -> None:
+    """Anything outside the fixed forms is still blocked."""
+    assert run_hook("pm", f"git -C {LIB} {tail}").returncode == 2
+
+
+@pytest.mark.parametrize("agent", ["", "code-writer", "deep-bug-hunter"])
+def test_library_push_is_pm_only(agent: str) -> None:
+    """No other session may push the library."""
+    assert run_hook(agent, f"git -C {LIB} push origin main").returncode == 2
+
+
+def test_pm_still_may_not_push_mimir() -> None:
+    """The mimir repo stays push-blocked for pm."""
+    assert run_hook("pm", "git push origin main").returncode == 2
+
+
 @pytest.mark.parametrize(
     ("agent", "command"),
     [("pm", "graft build --force"), ("pm", "graft init"), ("pm", "graft upgrade"),
@@ -236,3 +277,73 @@ def test_pm_may_run_pytest_fd_report() -> None:
 def test_pytest_fd_report_takes_no_value() -> None:
     """--fd-report is a switch: a value after = is still refused."""
     assert run_hook("pm", "uv run pytest tests --fd-report=out.txt").returncode == 2
+
+# --- pm's agentic library folder (LIBRARY_PM_DIR) -----------------------------
+# Each test points LIBRARY_PM_DIR at a temporary folder, so the real library repo
+# is never touched. A blocked call exits with code 2 (guard.block).
+
+
+@pytest.fixture
+def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temporary stand-in for the agentic library, with one existing note."""
+    monkeypatch.setattr(guard, "LIBRARY_PM_DIR", tmp_path)
+    (tmp_path / "existing.md").write_text("first line\nsecond line\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    return tmp_path
+
+
+def pm_file_call(tool: str, tool_input: dict) -> None:
+    """Run pm's file-tool rule for one call; raises SystemExit if it is blocked."""
+    guard.check_file_tool("pm", tool, tool_input, REPO_ROOT)
+
+
+def test_pm_may_write_new_library_note(library: Path) -> None:
+    """pm may create a new Markdown note in the library with Write."""
+    pm_file_call("Write", {"file_path": str(library / "Mimir" / "new.md"), "content": "x"})
+
+
+def test_pm_may_edit_library_note_targeted(library: Path) -> None:
+    """pm may change an existing library note with a targeted Edit."""
+    pm_file_call("Edit", {
+        "file_path": str(library / "existing.md"),
+        "old_string": "second line",
+        "new_string": "changed line",
+    })
+
+
+@pytest.mark.parametrize(
+    ("tool", "name", "extra"),
+    [
+        ("Write", "existing.md", {"content": "x"}),
+        ("Write", "notes.txt", {"content": "x"}),
+        ("Write", ".git/notes.md", {"content": "x"}),
+        ("Write", ".git/config", {"content": "x"}),
+        ("Edit", "existing.md", {"old_string": "line", "new_string": "y"}),
+        ("MultiEdit", "existing.md", {"edits": []}),
+    ],
+)
+def test_pm_library_writes_blocked(library: Path, tool: str, name: str, extra: dict) -> None:
+    """Overwrites, non-Markdown files, anything in .git/, non-targeted Edits and
+    other file tools are refused in the library."""
+    with pytest.raises(SystemExit) as err:
+        pm_file_call(tool, {"file_path": str(library / name), **extra})
+    assert err.value.code == 2
+
+
+def test_pm_may_ls_library(library: Path) -> None:
+    """pm may list the library with plain ls and the allowed flags."""
+    assert guard.pm_vault_ls_ok(["ls", "-l", str(library)])
+
+
+@pytest.mark.parametrize("args", [["-la"], ["-R"], [".git"]])
+def test_pm_library_ls_limits(library: Path, args: list[str]) -> None:
+    """Combined or recursive flags, and the library's .git folder, stay refused."""
+    words = ["ls"] + [a for a in args if a.startswith("-")]
+    words += [str(library / a) for a in args if not a.startswith("-")] or [str(library)]
+    assert not guard.pm_vault_ls_ok(words)
+
+
+def test_library_missing_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the library folder does not exist, nothing counts as inside it."""
+    monkeypatch.setattr(guard, "LIBRARY_PM_DIR", tmp_path / "missing")
+    assert guard.library_relative(str(tmp_path / "missing" / "note.md")) is None

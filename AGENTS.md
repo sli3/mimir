@@ -168,7 +168,9 @@ and functions, what not to touch, the fix strategy (no code), and unknowns.
 - `data/` holds Prin's IQ captures and vector stores. No agent writes,
   moves or deletes anything under it, and no agent runs `seed_chromadb.py`
   (it wipes `data/vectorstore`; `agent_guard.py` blocks it wherever it lives)
-- Never `git push`. Never use `--force`. Never `git reset --hard`
+- Never `git push`, with one exception: `pm` pushes the agentic library
+  (`~/Repository/agentic-library`) in the fixed forms `agent_guard.py`
+  allows. Never use `--force`. Never `git reset --hard`
 - `pm` may create, edit, comment on and close GitHub issues on this
   repository with the `gh issue` CLI only, to mirror Kanzo cards. Never pull
   requests, `gh api`, pushes or code
