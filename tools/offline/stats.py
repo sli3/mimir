@@ -1,0 +1,211 @@
+"""Summarise saved captures, receive-only under AU/SA law, ACMA authority.
+
+Radiocommunications Act 1992 (Cth). Never opens an SDR, never transmits,
+and never writes files.
+
+Usage: env PYTHONPATH=. .venv-scan/bin/python -s -m tools.offline stats \
+data/captures/<capture>.sigmf-meta [more files]
+
+Clipping assumes saved CF32 samples use full scale 1.0, the SoapySDR CF32
+convention. SoapySDR supports transmission; this tool uses only the SigMF
+file reader and does not import SoapySDR.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+import numpy as np
+from sigmf import SigMFFile
+from sigmf.error import SigMFError
+
+from core.config.bands import (
+    BAND_PROFILES,
+    band_key_for_freq,
+    resolve_band_profile,
+)
+from core.pipeline.fft import DEFAULT_NFFT
+from core.pipeline.replay import ReplayFileError, _load_sigmf, _validate_sequence
+from tools._console import fail, table
+
+CLIP_CHUNK_SAMPLES = 1_048_576
+CLIP_LEVEL = 0.99
+SPREAD_FIELDS = (
+    "snr_db", "bandwidth_hz", "peak_power_db", "noise_floor_db",
+    "spectral_flatness",
+)
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Require one or more positional SigMF paths, with no custom options."""
+    parser.add_argument("paths", type=Path, nargs="+", help="Saved SigMF paths.")
+
+
+def _finite_number(value: object) -> bool:
+    """Identify finite numeric measurements, excluding booleans and nulls."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _should_fire_trigger(
+    prev_value: float | None,
+    current_value: float | None,
+    minimum: float | None,
+) -> bool:
+    """Detect prev < minimum <= current; missing/non-numeric values cannot fire.
+
+    Mirrors the scanner's rule locally to avoid its runtime dependencies.
+    A missing previous value suppresses the first frame.
+    """
+    if any(
+        not isinstance(value, (int, float)) or isinstance(value, bool)
+        for value in (prev_value, current_value, minimum)
+    ):
+        return False
+    return bool(prev_value < minimum <= current_value)
+
+
+def _spread_rows(frames: list[dict]) -> list[list[str]]:
+    """Return finite counts and min/median/p90/p99/max for saved measurements."""
+    rows = []
+    for field in SPREAD_FIELDS:
+        values = [frame.get(field) for frame in frames
+                  if _finite_number(frame.get(field))]
+        spread = (
+            [f"{value:.6g}"
+             for value in np.percentile(values, [0, 50, 90, 99, 100])]
+            if values else ["---"] * 5
+        )
+        rows.append([field, str(len(values)), *spread])
+    return rows
+
+
+def _clipping(meta: SigMFFile, total_samples: int) -> tuple[float, int]:
+    """Scan bounded file chunks for component peaks and clipped sample counts.
+
+    Assumes saved CF32 full scale is 1.0 (SoapySDR CF32 convention).
+    Each sample counts once even when both I and Q reach CLIP_LEVEL.
+    """
+    peak = 0.0
+    clipped = 0
+    for start in range(0, total_samples, CLIP_CHUNK_SAMPLES):
+        count = min(CLIP_CHUNK_SAMPLES, total_samples - start)
+        samples = meta.read_samples(start_index=start, count=count)
+        if len(samples) != count or not np.all(np.isfinite(samples)):
+            raise ReplayFileError("incomplete or non-finite saved IQ samples")
+        components = np.maximum(np.abs(samples.real), np.abs(samples.imag))
+        peak = max(peak, float(np.max(components)))
+        clipped += int(np.count_nonzero(components >= CLIP_LEVEL))
+    return peak, clipped
+
+
+def _print_trigger(frames: list[dict], core_freq: float, device: str) -> None:
+    """Report today's exact-band thresholds and ordered bandwidth crossings."""
+    if not any(profile["center_freq_hz"] == int(core_freq)
+               for profile in BAND_PROFILES.values()):
+        print("Band: no matching band")
+        return
+    band_key = band_key_for_freq(core_freq)
+    profile = resolve_band_profile(band_key, device)
+    print(f"Band: {band_key}; device: {device}")
+    if int(core_freq) == 98_000_000:
+        print("98 MHz is shared by fm_broadcast and noise_floor; "
+              "band_key_for_freq resolves to fm_broadcast.")
+    print(f"Today's signal_threshold_db: {profile['signal_threshold_db']}")
+    print("Stored fingerprints used the threshold in force at record time; "
+          "the file does not record that threshold.")
+    minimum = profile.get("trigger_min_bandwidth_hz")
+    if minimum is None:
+        print("Trigger: not armable (no trigger_min_bandwidth_hz)")
+        return
+    print(f"trigger_min_bandwidth_hz: {minimum} Hz; provisional (rf#71)")
+    above = 0
+    fires = 0
+    previous = None
+    for frame in frames:
+        current = frame.get("bandwidth_hz")
+        above += int(_finite_number(current) and current >= minimum)
+        fires += int(_should_fire_trigger(previous, current, minimum))
+        previous = current
+    print(f"Bandwidth at or above minimum: {above}/{len(frames)} frames")
+    print(f"Rising-edge fires: {fires}")
+
+
+def _summarise(path: Path) -> None:
+    """Validate saved fingerprints and print spreads, heuristics and clipping."""
+    meta = _load_sigmf(path)
+    try:
+        captures = meta.get_captures()
+        core_freq = captures[0].get("core:frequency") if captures else None
+        if core_freq is None:
+            raise ReplayFileError("missing core:frequency capture field")
+        try:
+            core_freq = float(core_freq)
+            sample_rate = float(meta.sample_rate)
+        except (TypeError, ValueError) as exc:
+            raise ReplayFileError("invalid frequency or sample rate") from exc
+        if not math.isfinite(core_freq):
+            raise ReplayFileError("core:frequency must be finite")
+        if not math.isfinite(sample_rate) or sample_rate <= 0:
+            raise ReplayFileError("core:sample_rate must be finite and positive")
+        total_samples = int(meta.sample_count or 0)
+        sequence = meta.get_global_field("mimir:fingerprint_sequence")
+        single = meta.get_global_field("mimir:fingerprint")
+        if sequence is not None:
+            frames = _validate_sequence(sequence, total_samples)
+        elif isinstance(single, dict):
+            frames = [single]
+        else:
+            raise ReplayFileError("missing or invalid saved fingerprint")
+        device = meta.get_global_field("mimir:device_profile") or "hackrf"
+        peak, clipped = _clipping(meta, total_samples)
+    except SigMFError as exc:
+        raise ReplayFileError(f"sigmf library error: {exc}") from exc
+
+    print(f"File: {path}")
+    print(f"Frequency: {core_freq:g} Hz; sample rate: {sample_rate:g} Hz; "
+          f"frames: {len(frames)}; samples: {total_samples}")
+    for line in table(_spread_rows(frames),
+                      headers=["Measurement", "Count", "Min", "Median",
+                               "p90", "p99", "Max"]):
+        print(line)
+    bin_hz = sample_rate / DEFAULT_NFFT
+    centre = sum(
+        _finite_number(frame.get("peak_freq_hz"))
+        and abs(frame["peak_freq_hz"] - core_freq) <= bin_hz
+        for frame in frames
+    )
+    share = centre / len(frames) if frames else 0.0
+    print(f"Centre spike heuristic: {centre}/{len(frames)} frames "
+          f"({share:.2%}) within one FFT bin ({bin_hz:g} Hz); "
+          "may be the receiver's DC artefact or a real signal at centre.")
+    _print_trigger(frames, core_freq, device)
+    peak_dbfs = 20 * math.log10(peak) if peak else -math.inf
+    share = clipped / total_samples if total_samples else 0.0
+    print("Clipping assumes saved CF32 full scale 1.0 "
+          "(SoapySDR CF32 convention).")
+    print(f"Peak absolute I or Q component: {peak:.6g}; {peak_dbfs:.3f} dBFS")
+    print(f"Samples at or above {CLIP_LEVEL}: {clipped}/{total_samples} "
+          f"({share:.2%})")
+    print("clipping suspected" if clipped else "no clipping found")
+
+
+def run(args: argparse.Namespace) -> int:
+    """Summarise each path; return 1 on any file failure or 130 on Ctrl+C."""
+    failed = False
+    try:
+        for path in args.paths:
+            try:
+                _summarise(path)
+            except (ReplayFileError, OSError, ValueError, KeyError) as exc:
+                print(fail(f"ERROR: {path}: {exc}"))
+                failed = True
+    except KeyboardInterrupt:
+        print("\nInterrupted: statistics abandoned before completion.")
+        return 130
+    return 1 if failed else 0
