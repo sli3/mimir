@@ -518,33 +518,6 @@ SECRET_FILES = re.compile(r"(?:^|[\s/\"'=])\.env\b(?!\.example)")
 # start, after /, = or another glob character). A regex dot inside a word,
 # such as import.*capture in a grep pattern, is not a file name (rf#150).
 SECRET_GLOB = re.compile(r"(?:^|[/=*?\]])\.(?:e[\w*?\[\]]*[*?\[]|[*?\[])")
-
-Around line 978, change:
-            if SECRET_FILES.search(word) or re.search(r"\.e[\w*?\[\]]*[*?\[]|\.[*?\[]", word):
-to:
-            if SECRET_FILES.search(word) or SECRET_GLOB.search(word):
-Leave line 973 as it is. It only applies to commands the guard can't parse strictly, and those get blocked anyway.
-
-2. Tests for tests/test_agent_guard.py (a normal session can add these, or you paste them at the end of the file):
-@pytest.mark.parametrize("command", [
-    "grep -n -E 'import.*capture' tools/offline/stats.py",
-    "grep -n 'setupStream.*SOAPY_SDR_CF32' core/device/pluto_rx.py",
-])
-def test_pm_regex_dot_is_not_a_secret(command: str) -> None:
-    """A regex .* inside a grep pattern is not a .env glob (rf#150)."""
-    result = run_hook("pm", command)
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("command", [
-    "cat '.e*'",
-    "grep x 'config/.e*'",
-    "git diff -- '*.e*'",
-    "grep -r x --include='.e*' tools",
-])
-def test_pm_dot_env_globs_still_blocked(command: str) -> None:
-    """Globs that could match .env stay blocked (rf#150)."""
-    assert run_hook("pm", command).returncode == 2
 # The only Codex commands pm may run.
 CODEX_EXEC = re.compile(
     r'codex exec (?:resume [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} '
@@ -1006,7 +979,7 @@ def names_secret(command: str) -> bool:
         for word in words:
             if " " in word:
                 continue
-            if SECRET_FILES.search(word) or re.search(r"\.e[\w*?\[\]]*[*?\[]|\.[*?\[]", word):
+            if SECRET_FILES.search(word) or SECRET_GLOB.search(word):
                 return True
     return False
 
