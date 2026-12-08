@@ -209,6 +209,34 @@ def test_pm_still_may_not_push_mimir() -> None:
     assert run_hook("pm", "git push origin main").returncode == 2
 
 
+STATS = "env PYTHONPATH=. .venv-scan/bin/python -s -m tools.offline stats"
+CAP_A = "data/captures/capture_162000000hz_20261201_101500.sigmf-meta"
+CAP_B = "data/captures/capture_1090000000hz_20261201_102000.sigmf-meta"
+
+
+@pytest.mark.parametrize("command", [f"{STATS} {CAP_A}", f"{STATS} {CAP_A} {CAP_B}"])
+def test_pm_may_run_offline_stats(command: str) -> None:
+    """pm may run the read-only rf#146 stats command on one or more captures."""
+    result = run_hook("pm", command)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    f"{STATS} --help {CAP_A}",
+    f"{STATS} /tmp/capture_162000000hz_20261201_101500.sigmf-meta",
+    f"env PYTHONPATH=. .venv-scan/bin/python -s -m tools.offline replay {CAP_A}",
+    f"env PYTHONPATH=. .venv-scan/bin/python -s -m tools.capture stats {CAP_A}",
+])
+def test_pm_offline_stats_other_forms_blocked(command: str) -> None:
+    """Anything outside the fixed stats form is still blocked for pm."""
+    assert run_hook("pm", command).returncode == 2
+
+
+def test_offline_stats_is_pm_only() -> None:
+    """code-writer may not run the stats command."""
+    assert run_hook("code-writer", f"{STATS} {CAP_A}").returncode == 2
+
+
 @pytest.mark.parametrize(
     ("agent", "command"),
     [("pm", "graft build --force"), ("pm", "graft init"), ("pm", "graft upgrade"),

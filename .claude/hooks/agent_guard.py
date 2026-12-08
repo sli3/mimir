@@ -206,6 +206,13 @@ DEMO_SERVER_START = re.compile(
     r"env PYTHONPATH=\. \.venv-scan/bin/python -s scan\.py --demo "
     rf"--demo-files {_CAPTURE}(?: --demo-files-adsb {_CAPTURE})?"
 )
+# rf#146 offline stats, read-only: reads saved SigMF captures, writes nothing
+# and opens no SDR. Only plain capture names under data/captures/ may follow,
+# so no flag, other subcommand or path can match.
+OFFLINE_STATS = re.compile(
+    r"env PYTHONPATH=\. \.venv-scan/bin/python -s -m tools\.offline stats "
+    rf"{_CAPTURE}(?: {_CAPTURE})*"
+)
 # pm's git commands in the agentic library (Prin's private second brain). Only
 # these exact forms match: a short status, a fast-forward-only pull, staging
 # named Markdown files, a plain -m commit, and a push of main to origin. No
@@ -1511,6 +1518,8 @@ def check_bash(agent: str, command: str, project_dir: Path) -> None:
     if agent == PM and DEMO_SERVER_START.fullmatch(command.strip()):
         return
     if agent == PM and LIBRARY_GIT.fullmatch(command.strip()):
+        return
+    if agent == PM and OFFLINE_STATS.fullmatch(command.strip()):
         return
     try:
         segments = strict_lex(command)
