@@ -218,7 +218,7 @@ function PickerView({ capturesState, onSelect }) {
     return (
       <div className="replay-picker" data-testid="captures-list">
         <div className="replay-picker-help" data-testid="replay-picker-help">
-          Select a capture to recompute its fingerprint from the saved samples under today's thresholds and compare it, field by field, with the values saved when it was recorded. No radio is used.
+          Select a capture to recompute its fingerprint from the saved samples under today&apos;s thresholds and compare it, field by field, with the values saved when it was recorded. No radio is used.
         </div>
         <div className="replay-picker-columns" data-testid="replay-picker-columns" aria-hidden="true">
           <span className="replay-row-freq">Frequency</span>

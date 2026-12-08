@@ -291,7 +291,7 @@ describe('SpectrometerBar', () => {
     const ctx = document.createElement('canvas').getContext('2d')
     const assignments = []
     for (const key of ['strokeStyle', 'fillStyle', 'font']) {
-      Object.defineProperty(ctx, key, { configurable: true, set: (value) => assignments.push([key, value]) })
+      Object.defineProperty(ctx, key, { configurable: true, set: (value) => { assignments.push([key, value]) } })
     }
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
     document.documentElement.style.setProperty('--accent', '#123456')

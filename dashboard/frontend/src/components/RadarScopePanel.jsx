@@ -309,6 +309,7 @@ export default function RadarScopePanel({
       })
     }
     return result
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- the trailsRef Map is mutated in this memo on purpose (see the comment above); the build does not use React Compiler, so the skipped optimisation changes nothing at run time.
   }, [adsbAircraft, maxRangeNm, trailsRef])
   /* eslint-enable react-hooks/refs */
 
