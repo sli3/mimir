@@ -375,3 +375,24 @@ def test_library_missing_fails_closed(tmp_path: Path, monkeypatch: pytest.Monkey
     """If the library folder does not exist, nothing counts as inside it."""
     monkeypatch.setattr(guard, "LIBRARY_PM_DIR", tmp_path / "missing")
     assert guard.library_relative(str(tmp_path / "missing" / "note.md")) is None
+
+
+@pytest.mark.parametrize("command", [
+      "grep -n -E 'import.*capture' tools/offline/stats.py",
+      "grep -n 'setupStream.*SOAPY_SDR_CF32' core/device/pluto_rx.py",
+  ])
+def test_pm_regex_dot_is_not_a_secret(command: str) -> None:
+      """A regex .* inside a grep pattern is not a .env glob (rf#150)."""
+      result = run_hook("pm", command)
+      assert result.returncode == 0, result.stderr
+
+  @pytest.mark.parametrize("command", [
+      "cat '.e*'",
+      "grep x 'config/.e*'",
+      "git diff -- '*.e*'",
+      "grep -r x --include='.e*' tools",
+  ])
+def test_pm_dot_env_globs_still_blocked(command: str) -> None:
+      """Globs that could match .env stay blocked (rf#150)."""
+      assert run_hook("pm", command).returncode == 2
+
