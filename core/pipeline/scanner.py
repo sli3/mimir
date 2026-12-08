@@ -41,6 +41,26 @@ RECORD_MAX_SAMPLES = RECORD_MAX_BYTES // np.dtype(np.complex64).itemsize
 _SCAN_ERROR_BACKOFF_SEC: float = 1.0
 # Minimum interval between short reminders during one SDR read outage.
 _SDR_OUTAGE_REMINDER_SEC: float = 60.0
+# Aircraft bursts give many rising edges a second; 30 s caps auto-capture
+# at about two a minute per band. This is a time constant, not a band
+# frequency or detection threshold.
+_TRIGGER_HOLDOFF_SEC: float = 30.0
+
+
+def _trigger_clock() -> float:
+    """Let tests patch the trigger clock without patching global time.monotonic."""
+    return time.monotonic()
+
+
+def _trigger_holdoff_active(
+    last_fire_monotonic: float | None,
+    now_monotonic: float,
+    holdoff_sec: float,
+) -> bool:
+    """Return False without a fire or at/after the exclusive hold-off boundary."""
+    if last_fire_monotonic is None:
+        return False
+    return now_monotonic - last_fire_monotonic < holdoff_sec
 
 
 def _should_fire_trigger(
@@ -646,10 +666,14 @@ class ScanRunner:
              current band is in TRIGGER_ARMABLE_BANDS and armed, and the
              fingerprint bandwidth_hz has crossed trigger_min_bandwidth_hz from
              below since the previous cycle, saves the raw IQ samples via
-             save_capture(). A save failure is logged and swallowed so it can
-             never kill the scan loop.
+             save_capture() unless recording or the per-band 30 s hold-off
+             suppresses it. Each fire starts the hold-off before saving,
+             including failed saves. Re-arming clears the old hold-off.
+             A save failure is logged and swallowed so it can never kill
+             the scan loop.
              An armed band missing its minimum warns once per band key and
-             cannot fire; its baseline still updates during recording.
+             cannot fire; its baseline still updates during recording and
+             the hold-off.
           8. Accumulates recording samples and fingerprints up to the
              memory cap, leaving the retained buffer for an operator stop.
 
@@ -692,6 +716,7 @@ class ScanRunner:
         q = self._queue
         _last_tuned_hz: float | None = None
         warned_missing_minimum: set[str] = set()
+        last_trigger_fire: dict[str, float] = {}
 
         while self._running:
             if not self._running:
@@ -869,6 +894,13 @@ class ScanRunner:
                     was_armed, prev_value = check_and_update_trigger_state(
                         trigger_band_key, current_value
                     )
+                    # Disarming clears the baseline in shared_state, so the
+                    # first cycle after re-arming sees prev_value None even
+                    # if disarm and re-arm happened while scanning another
+                    # band. Clear here so a fresh arm never inherits an old
+                    # hold-off. A None previous value cannot fire anyway.
+                    if not was_armed or prev_value is None:
+                        last_trigger_fire.pop(trigger_band_key, None)
                     if (
                         was_armed
                         and minimum is None
@@ -880,29 +912,34 @@ class ScanRunner:
                             trigger_band_key,
                         )
                         warned_missing_minimum.add(trigger_band_key)
-                    # Phase 68: the auto-trigger is suppressed while an
-                    # operator "Record" capture is in progress — the
-                    # samples are already being accumulated into the
-                    # recording, so a duplicate one-shot save_capture()
-                    # would only waste disk. This is a single added
-                    # boolean on the fire condition ONLY:
-                    # check_and_update_trigger_state() above must keep
-                    # running every cycle so prev_value stays current (a
-                    # stale prev_value after recording stops would cause
-                    # spurious fires per LIFE-01).
+                    # Suppress duplicate saves during operator Record and
+                    # for 30 s per band after each fire, even a failed save.
+                    # Recording suppression never starts the hold-off.
+                    # check_and_update_trigger_state() above must still run
+                    # every cycle during both forms of suppression so the
+                    # baseline stays current (LIFE-01).
+                    now = _trigger_clock()
+                    rising_edge = was_armed and _should_fire_trigger(
+                        prev_value, current_value, minimum
+                    )
+                    holdoff_active = _trigger_holdoff_active(
+                        last_trigger_fire.get(trigger_band_key),
+                        now,
+                        _TRIGGER_HOLDOFF_SEC,
+                    )
                     if (
-                        was_armed
-                        and _should_fire_trigger(
-                            prev_value, current_value, minimum
-                        )
+                        rising_edge
                         and not self._recording
+                        and not holdoff_active
                     ):
+                        last_trigger_fire[trigger_band_key] = now
                         logger.info(
                             "Auto-capture trigger fired: band=%s "
-                            "bandwidth_hz=%.1f minimum_hz=%.1f",
+                            "bandwidth_hz=%.1f minimum_hz=%.1f holdoff_sec=%.1f",
                             trigger_band_key,
                             current_value,
                             minimum,
+                            _TRIGGER_HOLDOFF_SEC,
                         )
                         try:
                             save_capture(
@@ -918,6 +955,16 @@ class ScanRunner:
                                 trigger_band_key,
                                 freq_hz / 1e6,
                             )
+                    elif rising_edge and not self._recording and holdoff_active:
+                        logger.debug(
+                            "Auto-capture trigger held off: band=%s "
+                            "bandwidth_hz=%.1f seconds_left=%.1f",
+                            trigger_band_key,
+                            current_value,
+                            _TRIGGER_HOLDOFF_SEC - (
+                                now - last_trigger_fire[trigger_band_key]
+                            ),
+                        )
                 # Manual capture request (this build). Independent of the
                 # bandwidth-edge auto-trigger above. It is available for any
                 # trigger arm state, since a manual press is an explicit

@@ -26,6 +26,7 @@ from core.pipeline.scanner import (
     _SCAN_ERROR_BACKOFF_SEC,
     _SDR_OUTAGE_REMINDER_SEC,
     _should_fire_trigger,
+    _trigger_holdoff_active,
 )
 import dashboard.shared_state as shared_state
 from llm.classifier import ClassificationResult
@@ -1961,6 +1962,26 @@ class TestShouldFireTrigger:
         assert _should_fire_trigger(75_000.0, 10_000.0, 50_000.0) is False
 
 
+class TestTriggerHoldoffActive:
+    """Check the exclusive time boundary of the auto-capture hold-off."""
+
+    def test_no_previous_fire_never_holds_off(self) -> None:
+        """A band without a previous fire has no hold-off."""
+        assert _trigger_holdoff_active(None, 100.0, 30.0) is False
+
+    def test_inside_window_holds_off(self) -> None:
+        """Elapsed time shorter than the hold-off suppresses another fire."""
+        assert _trigger_holdoff_active(100.0, 129.999, 30.0) is True
+
+    def test_exact_boundary_does_not_hold_off(self) -> None:
+        """Exactly the hold-off duration elapsed permits another fire."""
+        assert _trigger_holdoff_active(100.0, 130.0, 30.0) is False
+
+    def test_after_window_does_not_hold_off(self) -> None:
+        """Elapsed time longer than the hold-off permits another fire."""
+        assert _trigger_holdoff_active(100.0, 131.0, 30.0) is False
+
+
 class TestScanLoopCaptureTrigger:
     """Drive bandwidth crossings through the real scan loop with mocked I/O.
 
@@ -2048,6 +2069,145 @@ class TestScanLoopCaptureTrigger:
                 scanner.stop()
                 t.join(timeout=3)
         assert calls["n"] >= 3, "scan loop did not complete enough cycles"
+
+    def _drive_trigger_sequence(
+        self,
+        scanner: ScanRunner,
+        bandwidths: tuple[float, ...],
+        clock_values: tuple[float, ...],
+        before_cycle: Callable[[int], None] | None = None,
+    ) -> list[float | None]:
+        """Run exact cycles with a trigger-only clock and collect each baseline."""
+        assert len(bandwidths) == len(clock_values)
+        cycle = 0
+        baselines: list[float | None] = []
+        start_count = scanner._scan_count
+
+        def fake_fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Observe the previous baseline and supply the next bandwidth."""
+            nonlocal cycle
+            if cycle:
+                baselines.append(
+                    shared_state.get_last_trigger_value("fm_broadcast")
+                )
+            if before_cycle is not None:
+                before_cycle(cycle)
+            fingerprint = self._fingerprint(bandwidths[cycle])
+            cycle += 1
+            scanner._running = cycle < len(bandwidths)
+            return fingerprint
+
+        def trigger_clock() -> float:
+            """Return this cycle's time without changing other monotonic clocks."""
+            return clock_values[cycle - 1]
+
+        with patch(
+            "core.pipeline.scanner.features.fingerprint_spectrum",
+            side_effect=fake_fingerprint,
+        ), patch(
+            "core.pipeline.scanner._trigger_clock",
+            side_effect=trigger_clock,
+        ):
+            scanner._running = True
+            try:
+                scanner._scan_loop()
+            finally:
+                scanner.stop()
+        baselines.append(shared_state.get_last_trigger_value("fm_broadcast"))
+        assert scanner._scan_count == start_count + len(bandwidths)
+        return baselines
+
+    def test_second_rise_inside_holdoff_does_not_save(
+        self, scanner: ScanRunner, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A second rise inside 30 s saves once and logs suppression at debug."""
+        shared_state.set_trigger_armed("fm_broadcast", True)
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            with caplog.at_level(logging.DEBUG, logger="core.pipeline.scanner"):
+                self._drive_trigger_sequence(
+                    scanner,
+                    (10_000.0, 75_000.0, 10_000.0, 75_000.0),
+                    (100.0, 101.0, 102.0, 103.0),
+                )
+        mock_save.assert_called_once()
+        held_off = [
+            record for record in caplog.records
+            if "Auto-capture trigger held off" in record.getMessage()
+        ]
+        assert len(held_off) == 1
+        assert held_off[0].levelno == logging.DEBUG
+        assert "band=fm_broadcast" in held_off[0].getMessage()
+        assert "bandwidth_hz=75000.0" in held_off[0].getMessage()
+        assert "seconds_left=28.0" in held_off[0].getMessage()
+
+    @pytest.mark.parametrize("second_fire_time", [131.0, 132.0])
+    def test_second_rise_when_holdoff_elapsed_saves(
+        self, scanner: ScanRunner, second_fire_time: float,
+    ) -> None:
+        """A new rise at or after the 30 s boundary produces a second save."""
+        shared_state.set_trigger_armed("fm_broadcast", True)
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            self._drive_trigger_sequence(
+                scanner,
+                (10_000.0, 75_000.0, 10_000.0, 75_000.0),
+                (100.0, 101.0, 102.0, second_fire_time),
+            )
+        assert mock_save.call_count == 2
+
+    @pytest.mark.parametrize("rearm_between_cycles", [False, True])
+    def test_rearming_clears_holdoff(
+        self, scanner: ScanRunner, rearm_between_cycles: bool,
+    ) -> None:
+        """Re-arming clears hold-off even when no scan cycle sees the disarm."""
+        shared_state.set_trigger_armed("fm_broadcast", True)
+
+        def change_arming(cycle: int) -> None:
+            """Disarm after the first fire and re-arm before the next rise."""
+            if cycle == 2:
+                shared_state.set_trigger_armed("fm_broadcast", False)
+                if rearm_between_cycles:
+                    shared_state.set_trigger_armed("fm_broadcast", True)
+            elif cycle == 3 and not rearm_between_cycles:
+                shared_state.set_trigger_armed("fm_broadcast", True)
+
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            self._drive_trigger_sequence(
+                scanner,
+                (10_000.0, 75_000.0, 10_000.0, 10_000.0, 75_000.0),
+                (100.0, 101.0, 102.0, 103.0, 104.0),
+                before_cycle=change_arming,
+            )
+        assert mock_save.call_count == 2
+
+    def test_holdoff_keeps_baseline_current_each_cycle(
+        self, scanner: ScanRunner,
+    ) -> None:
+        """Suppressed rises still update the baseline on every scan cycle."""
+        shared_state.set_trigger_armed("fm_broadcast", True)
+        bandwidths = (10_000.0, 75_000.0, 10_000.0, 75_000.0, 80_000.0)
+        with patch("core.pipeline.scanner.save_capture") as mock_save:
+            baselines = self._drive_trigger_sequence(
+                scanner, bandwidths, (100.0, 101.0, 102.0, 103.0, 132.0),
+            )
+        assert baselines == list(bandwidths)
+        # Expiry alone cannot fire while bandwidth stays above the minimum.
+        mock_save.assert_called_once()
+
+    def test_save_failure_still_starts_holdoff(
+        self, scanner: ScanRunner,
+    ) -> None:
+        """A failed save holds off the next rise while scan cycles continue."""
+        shared_state.set_trigger_armed("fm_broadcast", True)
+        with patch(
+            "core.pipeline.scanner.save_capture",
+            side_effect=OSError("disk full"),
+        ) as mock_save:
+            self._drive_trigger_sequence(
+                scanner,
+                (10_000.0, 75_000.0, 10_000.0, 75_000.0),
+                (100.0, 101.0, 102.0, 103.0),
+            )
+        mock_save.assert_called_once()
 
     def test_armed_band_saves_once_on_bandwidth_crossing(
         self, scanner: ScanRunner,
