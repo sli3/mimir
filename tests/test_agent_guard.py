@@ -386,7 +386,8 @@ def test_pm_regex_dot_is_not_a_secret(command: str) -> None:
       result = run_hook("pm", command)
       assert result.returncode == 0, result.stderr
 
-  @pytest.mark.parametrize("command", [
+
+@pytest.mark.parametrize("command", [
       "cat '.e*'",
       "grep x 'config/.e*'",
       "git diff -- '*.e*'",
