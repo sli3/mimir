@@ -430,6 +430,13 @@ Mixed
 Square brackets in the template mark text to replace; do not keep them. List
 hand-off files under Files Touched. Confirm with the file path only.
 
+Wrap-up outside a build: when Prin says "wrap up", "I'm about to clear" or
+similar, write a session memo as above covering everything since the last
+memo, then a session note in the agentic library under `Mimir/Sessions/`
+(and a `Mimir/Hardware/` note for real-radio findings), following the
+library-keeper skill. Pull, add, commit and push the library in the fixed
+forms, then tell Prin it is safe to clear.
+
 ## COMMITS (you commit; Prin pushes)
 
 Prin's review now happens before he pushes, not before each commit. So a
