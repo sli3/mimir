@@ -229,6 +229,8 @@ def save_capture(
     output_dir: Path = Path("data/captures"),
     bandwidth_hz: float | None = None,
     fingerprint: dict | None = None,
+    *,
+    receiver_settings: dict | None = None,
 ) -> Path:
     """
     Save IQ samples as a SigMF recording (.sigmf-data + .sigmf-meta pair).
@@ -281,6 +283,9 @@ def save_capture(
                      "mimir:fingerprint". When None (default) the field
                      is omitted entirely. Metadata only - the samples
                      on disk are never touched by the measurement.
+        receiver_settings: Configured receiver gain (not measured), cycle
+                     signal_threshold_db and declared antenna. Missing values
+                     are stored as None; None omits the whole global field.
 
     Returns:
         Path to the .sigmf-meta file. This is the canonical handle for
@@ -310,6 +315,8 @@ def save_capture(
         core:bandwidth   — bandwidth_hz (same capture record; only when
                            bandwidth_hz is not None)
         mimir:device_profile — device profile name (custom global field)
+        mimir:receiver_settings - configured gain, signal_threshold_db and
+                                  antenna (only when settings are provided)
         mimir:fingerprint  - nested dict of the seven spectral
                              measurement keys (only when fingerprint
                              is not None)
@@ -317,6 +324,16 @@ def save_capture(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     meta = _build_sigmf_metadata(samples, sample_rate_hz, device)
+    # Keep configured receiver provenance before fingerprints in both paths.
+    if receiver_settings is not None:
+        threshold = receiver_settings.get("signal_threshold_db")
+        meta.set_global_field("mimir:receiver_settings", {
+            "gain": receiver_settings.get("gain"),
+            "signal_threshold_db": (
+                float(threshold) if threshold is not None else None
+            ),
+            "antenna": receiver_settings.get("antenna"),
+        })
     # mimir:fingerprint carries the spectral measurement taken from these
     # samples at capture time. Kept as one nested field (never flattened
     # to the top level) so the seven measurement keys travel as a unit.
@@ -345,6 +362,8 @@ def save_recording(
     device: str,
     fingerprint_sequence: list[dict],
     output_dir: Path = Path("data/captures"),
+    *,
+    receiver_settings: dict | None = None,
 ) -> Path:
     """
     Save an operator-controlled "Record" capture (Phase 68) as a SigMF
@@ -381,7 +400,9 @@ def save_recording(
     save_capture(). Internal-only keys (signal_threshold_db,
     snr_margin_db, is_burst, etc.) are stripped even if the caller
     passes them, so this function has the same safety property as
-    save_capture() regardless of what the caller hands over.
+    save_capture() regardless of what the caller hands over. The first
+    recorded cycle's signal_threshold_db is stored separately in receiver
+    settings, since a recording can span a focus change.
 
     Both save functions share helpers for the common SigMF metadata and
     capture-record merge, with name selection and writing under one lock.
@@ -413,6 +434,9 @@ def save_recording(
                 the caller included.
         output_dir: Directory to save the files in. Created if it does
                     not exist. Defaults to Path("data/captures").
+        receiver_settings: Configured receiver gain (not measured), the first
+                    recorded cycle's signal_threshold_db and declared antenna.
+                    Missing values are stored as None; None omits the field.
 
     Returns:
         Path to the .sigmf-meta file. This is the canonical handle for
@@ -439,6 +463,8 @@ def save_recording(
         core:description — passive-receive legal provenance note
         core:frequency   — freq_hz (capture record at sample index 0)
         mimir:device_profile — device profile name (custom global field)
+        mimir:receiver_settings - configured gain, first recorded cycle's
+                                  signal_threshold_db and antenna, if provided
         mimir:fingerprint_sequence — JSON list of per-cycle entries,
                            each the seven measurement keys plus
                            sample_start / sample_count / timestamp_sec
@@ -446,6 +472,16 @@ def save_recording(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     meta = _build_sigmf_metadata(samples, sample_rate_hz, device)
+    # Keep configured receiver provenance before fingerprints in both paths.
+    if receiver_settings is not None:
+        threshold = receiver_settings.get("signal_threshold_db")
+        meta.set_global_field("mimir:receiver_settings", {
+            "gain": receiver_settings.get("gain"),
+            "signal_threshold_db": (
+                float(threshold) if threshold is not None else None
+            ),
+            "antenna": receiver_settings.get("antenna"),
+        })
     # Per-cycle fingerprint sequence. Each entry is re-filtered through
     # the same _FINGERPRINT_METADATA_KEYS allowlist save_capture() uses,
     # then extended with the three replay-slicing fields. Internal-only

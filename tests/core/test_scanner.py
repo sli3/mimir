@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from core.config.loader import MimirConfig
+from core.device.pluto_rx import PlutoReceiver
 from core.pipeline import features
 from core.pipeline.scan_result import ScanResult
 from core.pipeline.scanner import (
@@ -117,7 +118,67 @@ def scanner(
     )
 
 
+@pytest.fixture(params=[
+    ("hackrf", False), ("plutosdr", False),
+    ("hackrf", True), ("plutosdr", True),
+])
+def receiver_scanner(
+    request: pytest.FixtureRequest, config: MimirConfig,
+    mock_device: MagicMock, mock_embedder: MagicMock,
+    mock_store: MagicMock, mock_classifier: MagicMock,
+) -> tuple[ScanRunner, dict | None]:
+    """Supply live and demo scanners with independently expected provenance."""
+    driver, demo = request.param
+    config.antenna = "test antenna"
+    runner = ScanRunner(
+        mock_device, mock_embedder, mock_store, mock_classifier, config,
+        device_driver=driver, is_demo_device=demo,
+    )
+    gain = (
+        {"lna_gain_db": 32.0, "vga_gain_db": 40.0, "amp_enable": False}
+        if driver == "hackrf" else {"gain_db": PlutoReceiver.DEFAULT_GAIN_DB}
+    )
+    expected = None if demo else {
+        "gain": gain, "signal_threshold_db": 12.25, "antenna": "test antenna",
+    }
+    return runner, expected
+
+
 class TestScanRunner:
+    @pytest.mark.parametrize("driver", ["hackrf", "plutosdr"])
+    def test_mock_config_has_json_safe_receiver_settings(
+        self, driver: str,
+    ) -> None:
+        """Unset mock fields cannot become gain or antenna metadata."""
+        config = MagicMock(queue_maxsize=3, frequencies_hz=[98_000_000.0])
+        runner = ScanRunner(
+            MagicMock(), MagicMock(), MagicMock(), MagicMock(), config,
+            device_driver=driver,
+        )
+        assert runner._receiver_antenna is None
+        assert runner._receiver_gain == (
+            None if driver == "hackrf"
+            else {"gain_db": PlutoReceiver.DEFAULT_GAIN_DB}
+        )
+
+    @pytest.mark.parametrize("gain", [
+        None, "invalid", ValueError("invalid gain"),
+    ])
+    def test_unavailable_receiver_gain_is_not_recorded(
+        self, config: MimirConfig, gain: object,
+    ) -> None:
+        """A failed or non-dict gain description falls back to unknown gain."""
+        with patch("core.pipeline.scanner.receiver_gain_settings") as describe:
+            if isinstance(gain, ValueError):
+                describe.side_effect = gain
+            else:
+                describe.return_value = gain
+            runner = ScanRunner(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), config,
+            )
+        assert runner._receiver_gain is None
+        assert runner._receiver_antenna is None
+
     @pytest.mark.parametrize("demo", [False, True])
     def test_demo_reports_count_chunks_and_expose_mode(
         self, config: MimirConfig, mock_device: MagicMock,
@@ -2020,7 +2081,7 @@ class TestScanLoopCaptureTrigger:
         snr_db: float = 25.0,
         freq_hz: float = 98_000_000,
     ) -> dict:
-        """Return a controlled bandwidth with an independently fixed SNR."""
+        """Return controlled bandwidth, fixed SNR and a capture threshold."""
         return {
             "center_freq_hz": freq_hz,
             "peak_freq_hz": freq_hz,
@@ -2030,6 +2091,7 @@ class TestScanLoopCaptureTrigger:
             "bandwidth_hz": bandwidth_hz,
             "occupied_bins": int(bandwidth_hz / 1000),
             "spectral_flatness": 0.5,
+            "signal_threshold_db": 12.25,
         }
 
     def _drive_scan_loop(
@@ -2208,6 +2270,22 @@ class TestScanLoopCaptureTrigger:
                 (100.0, 101.0, 102.0, 103.0),
             )
         mock_save.assert_called_once()
+
+    def test_trigger_passes_receiver_settings(
+        self, receiver_scanner: tuple[ScanRunner, dict | None],
+    ) -> None:
+        """Auto-capture saves the cycle threshold or omits demo settings."""
+        runner, expected = receiver_scanner
+        # FM is below Pluto's range; use a supported band for both receivers.
+        runner.set_focus_frequency(915_000_000)
+        with shared_state.current_band_lock:
+            shared_state.current_band.clear()
+            shared_state.current_band.update(shared_state.BAND_PROFILES["ism"])
+        shared_state.set_trigger_armed("ism", True)
+        with patch("core.pipeline.scanner.save_capture") as save:
+            self._drive_scan_loop(runner, low_bandwidth_hz=0.0)
+        save.assert_called_once()
+        assert save.call_args.kwargs["receiver_settings"] == expected
 
     def test_armed_band_saves_once_on_bandwidth_crossing(
         self, scanner: ScanRunner,
@@ -2413,13 +2491,13 @@ class TestCaptureNow:
             shared_state.current_band.update(saved_band)
 
     @staticmethod
-    def _fingerprint():
-        """Fingerprint dict carrying all seven _FINGERPRINT_METADATA_KEYS
-        measurement fields (plus one extra internal key, to prove the
-        result dict is filtered to the allowlist). Phase 67 adds
-        `is_burst` to the same dict so the manual-capture ok response
-        can thread the burst detection flag through as a top-level
-        sibling of the fingerprint sub-dict."""
+    def _fingerprint() -> dict:
+        """Return saved measurements, the cycle threshold and internal fields.
+
+        The seven measurement keys use the metadata allowlist. The threshold
+        goes in receiver settings; is_burst is a top-level response sibling.
+        Extra fields prove the result fingerprint stays filtered.
+        """
         return {
             "center_freq_hz": 98_000_000,
             "peak_freq_hz": 98_100_000,
@@ -2430,8 +2508,32 @@ class TestCaptureNow:
             "occupied_bins": 205,
             "spectral_flatness": 0.42,
             "snr_margin_db": 44.5,
+            "signal_threshold_db": 12.25,
             "is_burst": False,
         }
+
+    def test_capture_passes_receiver_settings(
+        self, receiver_scanner: tuple[ScanRunner, dict | None],
+    ) -> None:
+        """Capture Now saves its cycle threshold and omits demo provenance."""
+        runner, expected = receiver_scanner
+        runner.set_focus_frequency(915_000_000)
+        runner._capture_request_event.set()
+
+        def fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Complete exactly one mocked scan cycle before returning."""
+            runner.stop()
+            return self._fingerprint()
+
+        with patch(
+            "core.pipeline.scanner.features.fingerprint_spectrum",
+            side_effect=fingerprint,
+        ), patch("core.pipeline.scanner.save_capture") as save:
+            runner._running = True
+            runner._scan_loop()
+        save.assert_called_once()
+        assert save.call_args.kwargs["receiver_settings"] == expected
+        assert runner._capture_result["status"] == "ok"
 
     def test_capture_now_timeout_when_loop_not_running(self, scanner):
         """With the scan loop stopped, capture_now must return a
@@ -2644,11 +2746,12 @@ class TestRecording:
             shared_state.current_band.update(saved_band)
 
     @staticmethod
-    def _fingerprint(snr_db=10.0):
-        """Fingerprint dict carrying all seven _FINGERPRINT_METADATA_KEYS
-        measurement fields (the scan loop's recording block reads exactly
-        these) plus two internal-only keys to mirror the real
-        fingerprint_spectrum() output shape."""
+    def _fingerprint(snr_db: float = 10.0) -> dict:
+        """Return measurements, the receiver threshold and internal fields.
+
+        The recording block saves the seven allowlisted measurements per
+        cycle and pins the first cycle's threshold in receiver settings.
+        """
         return {
             "center_freq_hz": 98_000_000,
             "peak_freq_hz": 98_100_000,
@@ -2659,8 +2762,49 @@ class TestRecording:
             "occupied_bins": 205,
             "spectral_flatness": 0.42,
             "snr_margin_db": 44.5,
+            "signal_threshold_db": 12.25,
             "is_burst": False,
         }
+
+    def test_recording_pins_first_cycle_receiver_settings(
+        self, receiver_scanner: tuple[ScanRunner, dict | None],
+    ) -> None:
+        """Record pins its first threshold across focus changes, then resets."""
+        runner, expected = receiver_scanner
+        runner.set_focus_frequency(915_000_000)
+        runner._record_signal_threshold_db = 99.0
+        assert runner.start_recording() == {"status": "ok"}
+        assert runner._record_signal_threshold_db is None
+        thresholds = iter((12.25, 7.5))
+        observed_frequencies = []
+
+        def fingerprint(psd: dict, **kwargs: object) -> dict:
+            """Change focus after cycle one and stop after cycle two."""
+            observed_frequencies.append(runner._focus_freq_hz)
+            result = self._fingerprint()
+            result["signal_threshold_db"] = next(thresholds)
+            if len(observed_frequencies) == 1:
+                runner.set_focus_frequency(1_090_000_000)
+            else:
+                runner.stop()
+            return result
+
+        with patch(
+            "core.pipeline.scanner.features.fingerprint_spectrum",
+            side_effect=fingerprint,
+        ), patch("core.pipeline.scanner.save_recording") as save:
+            runner._running = True
+            runner._scan_loop()
+            result = runner.stop_recording()
+        assert observed_frequencies == [915_000_000, 1_090_000_000]
+        assert result["status"] == "ok"
+        save.assert_called_once()
+        assert save.call_args.kwargs["receiver_settings"] == expected
+        assert len(save.call_args.kwargs["fingerprint_sequence"]) == 2
+        assert runner._record_signal_threshold_db is None
+        assert runner.start_recording() == {"status": "ok"}
+        assert runner._record_signal_threshold_db is None
+        assert runner.stop_recording()["status"] == "error"
 
     def test_recording_status_defaults_to_idle(self, scanner: ScanRunner) -> None:
         """An idle scanner reports empty recording state and no elapsed time."""

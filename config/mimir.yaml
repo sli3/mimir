@@ -26,6 +26,9 @@ scanner:
   lna_gain_db: 24
   vga_gain_db: 26
   amp_enable: false
+  # Free text describing the connected antenna (e.g. telescopic whip or spiral
+  # discone), recorded in every new capture; set it before a capture session.
+  antenna: ""
   queue_maxsize: 20
   # LLM inference server — override with MIMIR_LLM_URL env var
   llm_url: "http://192.168.0.66:8080/v1"

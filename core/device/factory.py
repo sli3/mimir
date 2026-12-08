@@ -17,13 +17,15 @@ DeviceBase. Any transmit call raises HardwareTransmitError immediately.
 
 WHAT THIS FILE DOES
 ───────────────────
-Provides a single function, build_device(), that constructs an UN-OPENED
+Provides build_device(), which constructs an UN-OPENED
 receiver instance for a named SoapySDR driver. Callers select hardware via
 the --device command-line flag (see scan.py) and open the device
 themselves, so the factory never touches USB.
 Live scanning can request an un-opened ReceiverProcess proxy instead; its
 helper starts only when the caller opens it. Direct receivers remain the
 default for tools and for construction inside the helper itself.
+receiver_gain_settings() describes that configured gain without constructing
+a receiver or accessing hardware, for capture provenance.
 
 WHY CENTRALISED
 ───────────────
@@ -59,6 +61,30 @@ from core.device.hackrf_rx import HackRFReceiver
 from core.device.pluto_rx import PlutoReceiver
 
 logger = logging.getLogger(__name__)
+
+
+def receiver_gain_settings(
+    driver: str,
+    *,
+    lna_gain_db: float,
+    vga_gain_db: float,
+    amp_enable: bool,
+) -> dict:
+    """Describe the configured receiver gain build_device opens with.
+
+    This is configured gain, not a measured value. Band-profile gains are
+    not applied live. The helper opens no hardware and mirrors build_device's
+    HackRF split gains or Pluto default. Unknown drivers raise ValueError.
+    """
+    if driver == "hackrf":
+        return {
+            "lna_gain_db": float(lna_gain_db),
+            "vga_gain_db": float(vga_gain_db),
+            "amp_enable": bool(amp_enable),
+        }
+    if driver == "plutosdr":
+        return {"gain_db": PlutoReceiver.DEFAULT_GAIN_DB}
+    raise ValueError(f"Unknown device driver {driver!r}")
 
 
 def build_device(

@@ -9,6 +9,7 @@ import numpy as np
 
 from core.config.bands import band_key_for_freq, band_supported_by_device
 from core.config.loader import MimirConfig
+from core.device.factory import receiver_gain_settings
 from core.device.profiles import DEVICE_PROFILES
 import core.pipeline.features as features
 from core.pipeline.capture import (
@@ -153,6 +154,11 @@ class ScanRunner:
         accumulation is limited to RECORD_MAX_SAMPLES until the operator
         stops and saves it.
 
+        Capture provenance caches the configured receiver gain and declared
+        antenna, accepting only concrete config values. Each save adds its
+        cycle's threshold; Record pins the first retained cycle's threshold.
+        Demo saves omit receiver settings because there is no live receiver.
+
         Stats counters:
         _scan_count counts live cycles or replayed demo chunks.
         _scan_count_since_llm — increments once per scan cycle; snapshot
@@ -207,6 +213,34 @@ class ScanRunner:
         self._store = store
         self._classifier = classifier
         self._config = config
+        antenna = getattr(config, "antenna", "")
+        self._receiver_antenna: str | None = (
+            antenna if isinstance(antenna, str) and antenna else None
+        )
+        self._receiver_gain: dict | None = None
+        if not is_demo_device:
+            # Pluto ignores HackRF gain fields, so mock or legacy configs
+            # need not provide them. Never coerce a mock into metadata.
+            lna = getattr(config, "lna_gain_db", None)
+            vga = getattr(config, "vga_gain_db", None)
+            amp = getattr(config, "amp_enable", None)
+            valid_split_gain = (
+                isinstance(lna, (int, float)) and not isinstance(lna, bool)
+                and isinstance(vga, (int, float)) and not isinstance(vga, bool)
+                and isinstance(amp, bool)
+            )
+            if device_driver == "plutosdr" or valid_split_gain:
+                try:
+                    gain = receiver_gain_settings(
+                        device_driver,
+                        lna_gain_db=lna if valid_split_gain else 0.0,
+                        vga_gain_db=vga if valid_split_gain else 0.0,
+                        amp_enable=amp if valid_split_gain else False,
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    gain = None
+                if isinstance(gain, dict):
+                    self._receiver_gain = gain
         self._queue: queue.Queue = queue.Queue(maxsize=config.queue_maxsize)
         self._running = False
         # True from stop() until the next run() or start_ai_only().
@@ -276,6 +310,8 @@ class ScanRunner:
         self._record_fingerprints: list = []        # per-cycle dicts
         self._record_sample_offset: int = 0
         self._record_freq_hz: float | None = None
+        # Pin the first recorded cycle's threshold across focus changes.
+        self._record_signal_threshold_db: float | None = None
         self._record_started_monotonic: float | None = None
         self._record_lock: threading.Lock = threading.Lock()
 
@@ -506,6 +542,7 @@ class ScanRunner:
         cap is reached or stop_recording() is called. Starting resets the
         cap flag and records the monotonic start time before enabling
         recording. The buffer stays in RAM until the operator stops to save.
+        The first-cycle threshold is cleared for the new recording.
 
         Idempotent-safe: calling while already recording returns an
         error status rather than silently resetting an in-progress
@@ -526,6 +563,7 @@ class ScanRunner:
             self._record_sample_offset = 0
             self._record_capped = False
             self._record_freq_hz = self._focus_freq_hz
+            self._record_signal_threshold_db = None
             self._record_started_monotonic = time.monotonic()
             self._recording = True
             return {"status": "ok"}
@@ -546,6 +584,10 @@ class ScanRunner:
         accumulator state and monotonic start time are reset under the
         lock regardless of save outcome, so a failed save (e.g. disk full)
         can never leave a stale half-recording for the next start_recording().
+
+        Receiver metadata uses the configured gain and antenna with the first
+        retained cycle's threshold, even across focus changes. Demo saves omit
+        receiver settings. The pinned threshold resets with the accumulator.
 
         Returns:
             dict with key ``"status"`` and one of:
@@ -571,6 +613,7 @@ class ScanRunner:
             # we work below.
             self._recording = False
             freq_hz = self._record_freq_hz
+            signal_threshold_db = self._record_signal_threshold_db
             fingerprints = self._record_fingerprints
             cycle_count = len(fingerprints)
             total_samples = self._record_sample_offset
@@ -584,6 +627,7 @@ class ScanRunner:
             self._record_sample_offset = 0
             self._record_capped = False
             self._record_started_monotonic = None
+            self._record_signal_threshold_db = None
             if not buffer:
                 logger.warning("No samples were recorded, so no file was saved.")
                 return {
@@ -598,6 +642,11 @@ class ScanRunner:
                     sample_rate_hz=_SAMPLE_RATE_HZ,
                     device=self._device_driver,
                     fingerprint_sequence=fingerprints,
+                    receiver_settings=None if self._is_demo_device else {
+                        "gain": self._receiver_gain,
+                        "signal_threshold_db": signal_threshold_db,
+                        "antenna": self._receiver_antenna,
+                    },
                 )
             except Exception as exc:
                 logger.exception(
@@ -676,6 +725,10 @@ class ScanRunner:
              the hold-off.
           8. Accumulates recording samples and fingerprints up to the
              memory cap, leaving the retained buffer for an operator stop.
+
+        Live saves include configured gain, declared antenna and the cycle's
+        fingerprint threshold. Record pins the first retained cycle's
+        threshold; demo saves omit receiver settings.
 
         Frequency cache:
         A method-local ``_last_tuned_hz`` tracks the most recently tuned frequency.
@@ -948,6 +1001,15 @@ class ScanRunner:
                                 sample_rate_hz=_SAMPLE_RATE_HZ,
                                 device=self._device_driver,
                                 fingerprint=fingerprint,
+                                receiver_settings=(
+                                    None if self._is_demo_device else {
+                                        "gain": self._receiver_gain,
+                                        "signal_threshold_db": float(
+                                            fingerprint["signal_threshold_db"]
+                                        ),
+                                        "antenna": self._receiver_antenna,
+                                    }
+                                ),
                             )
                         except Exception:
                             logger.exception(
@@ -988,6 +1050,15 @@ class ScanRunner:
                             sample_rate_hz=_SAMPLE_RATE_HZ,
                             device=self._device_driver,
                             fingerprint=fingerprint,
+                            receiver_settings=(
+                                None if self._is_demo_device else {
+                                    "gain": self._receiver_gain,
+                                    "signal_threshold_db": float(
+                                        fingerprint["signal_threshold_db"]
+                                    ),
+                                    "antenna": self._receiver_antenna,
+                                }
+                            ),
                         )
                         result = {
                             "status": "ok",
@@ -1068,6 +1139,12 @@ class ScanRunner:
                                     self._record_sample_offset / _SAMPLE_RATE_HZ,
                                 )
                             else:
+                                # The first retained cycle's threshold stays
+                                # pinned even if later cycles change band.
+                                if not self._record_buffer:
+                                    self._record_signal_threshold_db = float(
+                                        fingerprint["signal_threshold_db"]
+                                    )
                                 self._record_buffer.append(samples)
                                 cycle_fp = {
                                     "sample_start": self._record_sample_offset,

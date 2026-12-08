@@ -17,6 +17,9 @@ class MimirConfig:
     load_config, which requires scanner.llm_url; llm_url has no default
     endpoint.
 
+    antenna is optional free text recorded with captures; an empty string
+    means the connected antenna has not been declared.
+
     Gain defaults (lna=24.0, vga=26.0) are calibrated for the telescopic
     whip SMA antenna (~1 GHz optimised). Poor coupling at FM wavelengths
     requires gain to compensate. Confirmed safe on live hardware with
@@ -28,6 +31,7 @@ class MimirConfig:
     lna_gain_db: float = 24.0
     vga_gain_db: float = 26.0
     amp_enable: bool = False
+    antenna: str = ""
     queue_maxsize: int = 20
     llm_url: str = ""
     llm_cooldown_sec: float = 60.0  # seconds to suppress LLM retries after connection failure
@@ -40,6 +44,7 @@ class MimirConfig:
 
 
 def load_config(path: str = "config/mimir.yaml") -> MimirConfig:
+    """Load validated runtime settings with an optional antenna string."""
     if not os.path.isfile(path):
         raise ConfigError(f"Config file not found: {path}")
 
@@ -78,6 +83,10 @@ def load_config(path: str = "config/mimir.yaml") -> MimirConfig:
                 f"expected {expected_type.__name__ if hasattr(expected_type, '__name__') else expected_type}"
             )
 
+    antenna = scanner.get("antenna", "")
+    if not isinstance(antenna, str):
+        raise ConfigError("Key 'scanner.antenna' must be a str")
+
     llm_cooldown_sec = float(scanner.get("llm_cooldown_sec", 60.0))
     llm_connect_timeout_sec = float(scanner.get("llm_connect_timeout_sec", 5.0))
     llm_reason_timeout_sec = float(scanner.get("llm_reason_timeout_sec", 45.0))
@@ -110,6 +119,7 @@ def load_config(path: str = "config/mimir.yaml") -> MimirConfig:
         lna_gain_db=float(scanner["lna_gain_db"]),
         vga_gain_db=float(scanner["vga_gain_db"]),
         amp_enable=bool(scanner["amp_enable"]),
+        antenna=antenna,
         queue_maxsize=int(scanner["queue_maxsize"]),
         llm_url=str(scanner["llm_url"]),
         llm_cooldown_sec=llm_cooldown_sec,

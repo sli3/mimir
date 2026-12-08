@@ -58,6 +58,45 @@ def _update_globals(path: Path, updates: dict) -> None:
     path.write_text(json.dumps(metadata))
 
 
+def test_receiver_settings_displayed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Show configured gain, cycle threshold and antenna from metadata."""
+    path = save_capture(
+        np.zeros(256, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
+        output_dir=tmp_path, fingerprint=_fingerprint(),
+        receiver_settings={
+            "gain": {"gain_db": 40.0}, "signal_threshold_db": 12.25,
+            "antenna": "test antenna",
+        },
+    )
+    assert main(["stats", str(path)]) == 0
+    assert (
+        "Receiver settings: gain {'gain_db': 40.0}, threshold 12.25, "
+        "antenna test antenna"
+    ) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("settings", [
+    None, "invalid", {},
+    {"gain": None, "signal_threshold_db": None, "antenna": None},
+])
+def test_missing_receiver_settings_displayed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: object,
+) -> None:
+    """Old files and invalid or incomplete settings show explicit unknowns."""
+    path = _recording(tmp_path, [_fingerprint()])
+    if settings is not None:
+        _update_globals(path, {"mimir:receiver_settings": settings})
+    assert main(["stats", str(path)]) == 0
+    expected = (
+        "Receiver settings: gain not recorded, threshold not recorded, "
+        "antenna not recorded"
+        if isinstance(settings, dict) else "Receiver settings: not recorded"
+    )
+    assert expected in capsys.readouterr().out
+
+
 def test_record_spreads(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

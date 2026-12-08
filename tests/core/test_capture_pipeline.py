@@ -628,16 +628,23 @@ class TestSharedSigmfMetadata:
         ("device", "hardware"),
         [("hackrf", "HackRF One"), ("plutosdr", "ADALM-PLUTO")],
     )
+    @pytest.mark.parametrize("receiver_settings", [
+        None,
+        {"gain": {"gain_db": 40.0}, "signal_threshold_db": 10.0,
+         "antenna": "test antenna"},
+    ])
     def test_shared_fields_match_between_save_paths(
         self, tmp_path: Path, device: str, hardware: str,
+        receiver_settings: dict | None,
     ) -> None:
-        """Equal inputs produce equal shared globals and capture frequency."""
+        """Both paths share globals, receiver settings and key order."""
         samples = np.zeros(256, dtype=np.complex64)
         kwargs = {
             "freq_hz": 98_000_000,
             "sample_rate_hz": 2_000_000,
             "device": device,
             "output_dir": tmp_path,
+            "receiver_settings": receiver_settings,
         }
         capture_path = save_capture(samples, **kwargs)
         recording_path = save_recording(
@@ -661,11 +668,83 @@ class TestSharedSigmfMetadata:
         for key, expected in expected_globals.items():
             assert capture_json["global"][key] == expected
             assert recording_json["global"][key] == expected
+        if receiver_settings is not None:
+            for metadata in (capture_json, recording_json):
+                assert (
+                    metadata["global"]["mimir:receiver_settings"]
+                    == receiver_settings
+                )
+        else:
+            assert "mimir:receiver_settings" not in capture_json["global"]
+            assert "mimir:receiver_settings" not in recording_json["global"]
+        assert list(capture_json["global"]) == [
+            key for key in recording_json["global"]
+            if key != "mimir:fingerprint_sequence"
+        ]
         expected_capture = {
             "core:sample_start": 0, sigmf.FREQUENCY_KEY: 98_000_000,
         }
         assert capture_json["captures"] == [expected_capture]
         assert recording_json["captures"] == [expected_capture]
+
+    @pytest.mark.parametrize("settings", [
+        {"gain": {"lna_gain_db": 24.0, "vga_gain_db": 26.0,
+                  "amp_enable": False},
+         "signal_threshold_db": 21, "antenna": "telescopic whip",
+         "ignored": "not receiver provenance"},
+        {},
+    ])
+    def test_receiver_settings_round_trip(
+        self, tmp_path: Path, saver: Callable[..., Path], settings: dict,
+    ) -> None:
+        """Both writers retain three ordered receiver fields or nulls."""
+        samples = np.zeros(256, dtype=np.complex64)
+        meta = sigmf.fromarray(samples)
+        with patch("core.pipeline.capture.sigmf.fromarray", return_value=meta):
+            path = saver(
+                samples, freq_hz=98_000_000, sample_rate_hz=2_000_000,
+                device="hackrf", output_dir=tmp_path,
+                receiver_settings=settings,
+            )
+        expected = {
+            "gain": settings.get("gain"),
+            "signal_threshold_db": (
+                float(settings["signal_threshold_db"])
+                if settings.get("signal_threshold_db") is not None else None
+            ),
+            "antenna": settings.get("antenna"),
+        }
+        assert list(meta.get_global_field("mimir:receiver_settings")) == [
+            "gain", "signal_threshold_db", "antenna",
+        ]
+        globals_order = list(meta.get_global_info())
+        fingerprint_key = (
+            "mimir:fingerprint"
+            if meta.get_global_field("mimir:fingerprint") is not None
+            else "mimir:fingerprint_sequence"
+        )
+        assert (
+            globals_order.index("mimir:receiver_settings")
+            < globals_order.index(fingerprint_key)
+        )
+        reloaded = sigmf.fromfile(str(path))
+        assert reloaded.get_global_field("mimir:receiver_settings") == expected
+        assert np.array_equal(reloaded[:len(samples)], samples)
+
+    def test_legacy_file_without_receiver_settings_reloads(
+        self, tmp_path: Path, saver: Callable[..., Path],
+    ) -> None:
+        """Omitting settings preserves old metadata and sample loading."""
+        samples = np.zeros(256, dtype=np.complex64)
+        path = saver(
+            samples, freq_hz=98_000_000, sample_rate_hz=2_000_000,
+            device="hackrf", output_dir=tmp_path, receiver_settings=None,
+        )
+        globals_saved = json.loads(path.read_text(encoding="utf-8"))["global"]
+        assert "mimir:receiver_settings" not in globals_saved
+        reloaded = sigmf.fromfile(str(path))
+        assert reloaded.get_global_field("mimir:receiver_settings") is None
+        assert np.array_equal(reloaded[:len(samples)], samples)
 
     def test_global_construction_and_written_order(
         self, tmp_path: Path, saver: Callable[..., Path],

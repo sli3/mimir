@@ -137,7 +137,10 @@ def _print_trigger(frames: list[dict], core_freq: float, device: str) -> None:
 
 
 def _summarise(path: Path) -> None:
-    """Validate saved fingerprints and print spreads, heuristics and clipping."""
+    """Validate fingerprints and print receiver settings, spreads and clipping.
+
+    Older files without receiver settings show an explicit 'not recorded'.
+    """
     meta = _load_sigmf(path)
     try:
         captures = meta.get_captures()
@@ -170,6 +173,16 @@ def _summarise(path: Path) -> None:
     print(f"File: {path}")
     print(f"Frequency: {core_freq:g} Hz; sample rate: {sample_rate:g} Hz; "
           f"frames: {len(frames)}; samples: {total_samples}")
+    settings = meta.get_global_field("mimir:receiver_settings")
+    if isinstance(settings, dict):
+        values = [
+            settings[key] if settings.get(key) is not None else "not recorded"
+            for key in ("gain", "signal_threshold_db", "antenna")
+        ]
+        print(f"Receiver settings: gain {values[0]}, threshold {values[1]}, "
+              f"antenna {values[2]}")
+    else:
+        print("Receiver settings: not recorded")
     for line in table(_spread_rows(frames),
                       headers=["Measurement", "Count", "Min", "Median",
                                "p90", "p99", "Max"]):

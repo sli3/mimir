@@ -18,11 +18,42 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from core.device.factory import build_device
+from core.device.factory import build_device, receiver_gain_settings
 from core.device.hackrf_rx import HackRFReceiver
 from core.device.pluto_rx import PlutoReceiver
 from core.device.receiver_process import ReceiverProcess
 from core.legal.compliance_guard import HardwareTransmitError
+
+
+@pytest.mark.parametrize("driver", ["hackrf", "plutosdr"])
+def test_receiver_gain_settings_match_factory(driver: str) -> None:
+    """Describe configured gains without constructing or opening a receiver."""
+    with patch("core.device.factory.HackRFReceiver") as hackrf, patch(
+        "core.device.factory.PlutoReceiver", wraps=PlutoReceiver,
+    ) as pluto:
+        pluto.DEFAULT_GAIN_DB = PlutoReceiver.DEFAULT_GAIN_DB
+        settings = receiver_gain_settings(
+            driver, lna_gain_db=16, vga_gain_db=20, amp_enable=True,
+        )
+        hackrf.assert_not_called()
+        pluto.assert_not_called()
+    if driver == "hackrf":
+        assert settings == {
+            "lna_gain_db": 16.0, "vga_gain_db": 20.0, "amp_enable": True,
+        }
+        assert type(settings["lna_gain_db"]) is float
+        assert type(settings["vga_gain_db"]) is float
+        assert type(settings["amp_enable"]) is bool
+    else:
+        assert settings == {"gain_db": PlutoReceiver.DEFAULT_GAIN_DB}
+
+
+def test_receiver_gain_settings_reject_unknown_driver() -> None:
+    """Unknown receiver identities cannot acquire invented gain metadata."""
+    with pytest.raises(ValueError, match="unknown"):
+        receiver_gain_settings(
+            "unknown", lna_gain_db=24.0, vga_gain_db=26.0, amp_enable=False,
+        )
 
 
 class TestBuildDevice:

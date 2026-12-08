@@ -27,6 +27,10 @@ class TestMimirConfigDefaults:
         """MimirConfig.llm_url has no default network endpoint."""
         assert MimirConfig().llm_url == ""
 
+    def test_antenna_default_is_empty(self) -> None:
+        """The default declares no connected antenna."""
+        assert MimirConfig().antenna == ""
+
     def test_defaults_match_repo_config(self) -> None:
         """Guard deliberately coupled dataclass defaults and repo config.
 
@@ -103,6 +107,35 @@ def _write_config(data: dict) -> str:
 
 
 class TestConfigLoader:
+    @pytest.mark.parametrize("antenna", [
+        "", "telescopic whip", "spiral discone",
+    ])
+    def test_reads_antenna(self, tmp_path: Path, antenna: str) -> None:
+        """Preserve the antenna description, including empty text."""
+        data = _valid_config()
+        data["scanner"]["antenna"] = antenna
+        path = tmp_path / "mimir.yaml"
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        assert load_config(str(path)).antenna == antenna
+
+    def test_missing_antenna_is_optional(self, tmp_path: Path) -> None:
+        """Configs without antenna still load with empty text."""
+        path = tmp_path / "mimir.yaml"
+        path.write_text(yaml.safe_dump(_valid_config()), encoding="utf-8")
+        assert load_config(str(path)).antenna == ""
+
+    @pytest.mark.parametrize("antenna", [None, 1, False, [], {}])
+    def test_rejects_non_string_antenna(
+        self, tmp_path: Path, antenna: object,
+    ) -> None:
+        """A present antenna value must be text."""
+        data = _valid_config()
+        data["scanner"]["antenna"] = antenna
+        path = tmp_path / "mimir.yaml"
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        with pytest.raises(ConfigError, match="scanner.antenna"):
+            load_config(str(path))
+
     def test_loads_valid_yaml(self):
         path = _write_config(_valid_config())
         try:
