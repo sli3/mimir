@@ -28,12 +28,14 @@ describe('useSocket', () => {
     io.mockReturnValue(mockSocket)
   })
 
-  it('connects and returns initial state', () => {
+  it('connects and returns initial state with unknown trigger armed flags', () => {
     const { result } = renderHook(() => useSocket())
     expect(io).toHaveBeenCalled()
     expect(result.current.scanResults).toEqual([])
     expect(result.current.spectrumUpdates).toEqual([])
     expect(result.current.systemStats).toBeNull()
+    // Trigger controls must wait for the first confirmed server snapshot.
+    expect(result.current.triggerArmed).toBeNull()
     expect(result.current.focusedFreq).toBe(98000000)
     expect(result.current.isConnected).toBe(false)
     expect(result.current.aiReasoning).toEqual({
@@ -113,6 +115,63 @@ describe('useSocket', () => {
     })
     expect(result.current.systemStats).toEqual({ hackrf_status: 'CONNECTED', active_frequency_hz: 98000000, scan_count: 42 })
   })
+
+  it('follows trigger armed snapshots from system_stats', () => {
+    const { result } = renderHook(() => useSocket())
+    const armed = { fm_broadcast: false, aprs: false, ism: true, adsb: false }
+    act(() => eventHandlers['system_stats'][0]({ trigger_armed: armed }))
+    expect(result.current.triggerArmed).toEqual(armed)
+    const disarmed = { ...armed, ism: false }
+    act(() => eventHandlers['system_stats'][0]({ trigger_armed: disarmed }))
+    expect(result.current.triggerArmed).toEqual(disarmed)
+  })
+
+  it.each([undefined, null, [], 'invalid', 42, true, new Date(0)])(
+    'ignores missing or malformed trigger armed snapshots in stats (%j)', (snapshot) => {
+      const { result } = renderHook(() => useSocket())
+      const handler = eventHandlers['system_stats'][0]
+      const stats = snapshot === undefined ? {} : { trigger_armed: snapshot }
+      act(() => handler(stats))
+      expect(result.current.triggerArmed).toBeNull()
+      const confirmed = { adsb: true }
+      act(() => handler({ trigger_armed: confirmed }))
+      act(() => handler(stats))
+      expect(result.current.triggerArmed).toEqual(confirmed)
+    },
+  )
+
+  it.each([true, false, 1, 0])('setCaptureTrigger emits a boolean armed flag (%s)', (armed) => {
+    const { result } = renderHook(() => useSocket())
+    act(() => result.current.setCaptureTrigger('adsb', armed))
+    expect(mockSocket.emit).toHaveBeenCalledWith(
+      'set_capture_trigger', { band: 'adsb', armed: Boolean(armed) }, expect.any(Function),
+    )
+    // Requests alone must not predict the shared scanner's armed state.
+    expect(result.current.triggerArmed).toBeNull()
+  })
+
+  it('applies capture-trigger acknowledgement objects', () => {
+    const { result } = renderHook(() => useSocket())
+    act(() => result.current.setCaptureTrigger('ism', true))
+    const ack = mockSocket.emit.mock.calls[0][2]
+    const snapshot = { fm_broadcast: false, aprs: false, ism: true, adsb: false }
+    act(() => ack(snapshot))
+    expect(result.current.triggerArmed).toEqual(snapshot)
+  })
+
+  it.each([undefined, null, [], 'invalid', 42, true, new Date(0)])(
+    'ignores absent or malformed capture-trigger acknowledgements (%j)', (snapshot) => {
+      const { result } = renderHook(() => useSocket())
+      act(() => result.current.setCaptureTrigger('adsb', true))
+      const ack = mockSocket.emit.mock.calls[0][2]
+      act(() => ack(snapshot))
+      expect(result.current.triggerArmed).toBeNull()
+      const confirmed = { adsb: true }
+      act(() => ack(confirmed))
+      act(() => ack(snapshot))
+      expect(result.current.triggerArmed).toEqual(confirmed)
+    },
+  )
 
   it('adopts the active frequency for an unsupported focus without another retune', () => {
     const { result } = renderHook(() => useSocket())

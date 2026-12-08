@@ -234,6 +234,28 @@ class TestCaptureTriggerState:
         set_trigger_armed("adsb", False)
         assert is_trigger_armed("adsb") is False
 
+    def test_trigger_armed_snapshot_tracks_every_band(self) -> None:
+        """Snapshots contain every armable band and reflect arm/disarm changes."""
+        expected = {band: False for band in TRIGGER_ARMABLE_BANDS}
+        assert shared_state.get_trigger_armed_snapshot() == expected
+        for band in TRIGGER_ARMABLE_BANDS:
+            set_trigger_armed(band, True)
+            expected[band] = True
+            assert shared_state.get_trigger_armed_snapshot() == expected
+            set_trigger_armed(band, False)
+            expected[band] = False
+            assert shared_state.get_trigger_armed_snapshot() == expected
+
+    def test_trigger_armed_snapshot_is_a_copy(self) -> None:
+        """Mutating a browser snapshot cannot change the shared armed flags."""
+        set_trigger_armed("adsb", True)
+        snapshot = shared_state.get_trigger_armed_snapshot()
+        snapshot["adsb"] = False
+        snapshot["unknown"] = True
+        assert shared_state.get_trigger_armed_snapshot() == {
+            band: band == "adsb" for band in TRIGGER_ARMABLE_BANDS
+        }
+
     def test_is_trigger_armed_unknown_band_returns_false(self) -> None:
         """An unknown band key reads as not-armed; the hot scan loop must
         never see an exception from this getter."""

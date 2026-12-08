@@ -184,6 +184,8 @@ TRIGGER_ARMABLE_BANDS: frozenset[str] = frozenset(
 #          armed scan cycle for each band; the edge detector compares it
 #          against the current bandwidth to detect a crossing of
 #          trigger_min_bandwidth_hz.
+#          Armed flags are reported to browsers in system_stats and in the
+#          set_capture_trigger acknowledgement.
 # How it works: Both dicts carry one entry per TRIGGER_ARMABLE_BANDS key,
 #               armed=False / value=None initially. They are always read and
 #               written under trigger_state_lock (one lock is sufficient
@@ -234,6 +236,12 @@ def set_trigger_armed(band: str, armed: bool) -> None:
         trigger_armed[band] = bool(armed)
         if not trigger_armed[band]:
             _trigger_last_value[band] = None
+
+
+def get_trigger_armed_snapshot() -> dict[str, bool]:
+    """Return a locked copy of the global per-band armed flags for browsers."""
+    with trigger_state_lock:
+        return dict(trigger_armed)
 
 
 def is_trigger_armed(band: str) -> bool:

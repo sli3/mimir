@@ -9,6 +9,13 @@ const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000'
 export const ADSB_AIRCRAFT_CUTOFF_MS = 90000
 export const ADSB_PRUNE_INTERVAL_MS = 5000
 
+/** Accept plain snapshot objects, ignoring missing or malformed server values. */
+function isPlainObject(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 /** Prune stale live aircraft, preserving the map reference when none expire. */
 function pruneAdsbAircraft(aircraft, now) {
   const entries = Object.entries(aircraft)
@@ -51,6 +58,7 @@ const INITIAL_AI_REASONING = {
  * Prune stale live aircraft on messages and a timer, retaining aircraft history.
  * Adopt the scanner's active frequency locally when stats report that the
  * focused band is unsupported, without emitting another retune request.
+ * Track global trigger armed flags from stats and capture-trigger acknowledgements.
  *
  * @param {Object} [options] - Hook options.
  * @param {boolean} [options.skipInitialRetune=false] - If true, do not emit
@@ -58,12 +66,14 @@ const INITIAL_AI_REASONING = {
  *   Used by read-only display pages
  *   (e.g. /radar) that should observe the stream without controlling the SDR.
  *   Fixed per caller for the lifetime of the mounted subscription.
- * @returns {Object} The full socket state object.
+ * @returns {Object} Socket state plus focus and capture-trigger controls;
+ *   triggerArmed stays null until a valid server snapshot arrives.
  */
 export function useSocket({ skipInitialRetune = false } = {}) {
   const [scanResults, setScanResults] = useState([])
   const [spectrumUpdates, setSpectrumUpdates] = useState([])
   const [systemStats, setSystemStats] = useState(null)
+  const [triggerArmed, setTriggerArmed] = useState(null)
   const [focusedFreq, setFocusedFreq] = useState(98000000)
   const [isConnected, setIsConnected] = useState(false)
   const [aiReasoning, setAiReasoning] = useState(INITIAL_AI_REASONING)
@@ -144,6 +154,9 @@ export function useSocket({ skipInitialRetune = false } = {}) {
 
     socket.on('system_stats', (data) => {
       setSystemStats(data)
+      if (isPlainObject(data.trigger_armed)) {
+        setTriggerArmed(data.trigger_armed)
+      }
       const activeFrequency = data.active_frequency_hz
       if (skipInitialRetune || typeof activeFrequency !== 'number'
         || !(activeFrequency > 0) || freqMatches(activeFrequency, focusedFreqRef.current)) return
@@ -251,6 +264,18 @@ export function useSocket({ skipInitialRetune = false } = {}) {
     }
   }, [])
 
+  /** Request a global armed-state change and apply the server's acknowledgement. */
+  const setCaptureTrigger = useCallback((bandKey, armed) => {
+    const socket = socketRef.current
+    if (socket) {
+      socket.emit('set_capture_trigger', { band: bandKey, armed: Boolean(armed) }, (snapshot) => {
+        if (isPlainObject(snapshot)) {
+          setTriggerArmed(snapshot)
+        }
+      })
+    }
+  }, [])
+
   const getPsdDb = useCallback((freqHz) => {
     return psdMapRef.current[freqHz] || null
   }, [])
@@ -270,10 +295,14 @@ export function useSocket({ skipInitialRetune = false } = {}) {
   const device = systemStats?.device ?? null
   const unsupportedBands = systemStats?.unsupported_bands ?? {}
 
+  // triggerArmed is the server-confirmed global snapshot, null while unknown.
+  // setCaptureTrigger requests a change; only stats or an acknowledgement update it.
   return {
     scanResults,
     spectrumUpdates,
     systemStats,
+    triggerArmed,
+    setCaptureTrigger,
     device,
     unsupportedBands,
     focusedFreq,

@@ -7,6 +7,7 @@ import SpectrometerBar from '../components/SpectrometerBar.jsx'
 import SignalHistoryLog from '../components/SignalHistoryLog.jsx'
 import AIReasoningPanel from '../components/AIReasoningPanel.jsx'
 import CaptureResultPanel from '../components/CaptureResultPanel.jsx'
+import AutoCaptureToggles from '../components/AutoCaptureToggles.jsx'
 import { INITIAL_AI_REASONING } from '../constants/aiReasoning.js'
 import { isAcarsTuned, isAisTuned, isAdsbTuned } from '../utils/tuning.js'
 import { freqMatches } from '../utils/frequency.js'
@@ -19,7 +20,7 @@ import SignalDetailsPanel from '../components/SignalDetailsPanel.jsx'
 import SystemStatusPanel from '../components/SystemStatusPanel.jsx'
 import PanelHeader from '../components/PanelHeader.jsx'
 
-/** Render the glass cockpit, showing the spectrum threshold only for the focused band. */
+/** Render the glass cockpit with focused-band thresholds and global auto-capture controls. */
 export default function DashboardPage() {
   const socket = useSocket()
   const {
@@ -27,6 +28,8 @@ export default function DashboardPage() {
     spectrumUpdates,
     systemStats,
     unsupportedBands,           // Phase 38 — device-aware band UI
+    triggerArmed,
+    setCaptureTrigger,
     focusedFreq,
     focusFrequency,
     aiReasoning,
@@ -182,6 +185,11 @@ export default function DashboardPage() {
             />
             {/* Capture state and announcements remain owned by the controls hook. */}
             <CaptureResultPanel state={captureState} />
+            <AutoCaptureToggles
+              triggerArmed={triggerArmed}
+              onToggle={setCaptureTrigger}
+              unsupportedBands={unsupportedBands}
+            />
           </section>
         </div>
 

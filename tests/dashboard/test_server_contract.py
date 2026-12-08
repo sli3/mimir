@@ -209,7 +209,7 @@ def test_broadcast_payload_contract() -> None:
 
 
 def test_system_stats_payload_contract() -> None:
-    """Freeze the stats payload using one synchronous scanner-free poll."""
+    """Freeze stats keys, including armed flags, with one scanner-free poll."""
     with (
         patch("dashboard.server.socketio.emit") as emit,
         patch("dashboard.server.socketio.run"),
@@ -230,5 +230,5 @@ def test_system_stats_payload_contract() -> None:
             "hackrf_status", "active_frequency_hz", "scan_count",
             "queue_depth", "last_backlog", "llm_call_count",
             "llm_last_inference_ms", "device", "current_device_display",
-            "unsupported_bands",
+            "unsupported_bands", "trigger_armed",
         })

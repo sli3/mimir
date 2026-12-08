@@ -714,9 +714,49 @@ class TestSetCaptureTrigger:
 
     The handler is deliberately defensive: a malformed browser message
     must never crash the socket thread. shared_state.set_trigger_armed
-    is patched so these tests assert the call-through contract without
-    mutating module-level trigger state.
+    is patched for call-through tests. Acknowledgement tests use real state;
+    the fixture restores armed flags and bandwidth baselines after each test.
     """
+
+    @pytest.fixture(autouse=True)
+    def restore_trigger_state(self) -> Iterator[None]:
+        """Restore global armed flags and baselines after handler tests."""
+        with ss.trigger_state_lock:
+            saved_armed = dict(ss.trigger_armed)
+            saved_values = dict(ss._trigger_last_value)
+        yield
+        with ss.trigger_state_lock:
+            ss.trigger_armed.clear()
+            ss.trigger_armed.update(saved_armed)
+            ss._trigger_last_value.clear()
+            ss._trigger_last_value.update(saved_values)
+
+    @pytest.mark.parametrize("band", sorted(ss.TRIGGER_ARMABLE_BANDS))
+    @pytest.mark.parametrize("armed", [True, False])
+    def test_valid_call_returns_updated_snapshot(
+        self, band: str, armed: bool,
+    ) -> None:
+        """Valid requests acknowledge all bands after updating the chosen flag."""
+        snapshot = handle_set_capture_trigger({"band": band, "armed": armed})
+        assert snapshot == ss.get_trigger_armed_snapshot()
+        assert snapshot[band] is armed
+        assert set(snapshot) == ss.TRIGGER_ARMABLE_BANDS
+
+    @pytest.mark.parametrize("payload", [
+        None, "not a dict", [], 42, {}, {"armed": True},
+        {"band": "not_a_band", "armed": True},
+        {"band": "aviation", "armed": True},
+        {"band": ["adsb"], "armed": True},
+    ])
+    def test_rejected_payload_returns_current_snapshot(
+        self, payload: object,
+    ) -> None:
+        """Malformed or non-armable requests acknowledge the unchanged flags."""
+        ss.set_trigger_armed("ism", True)
+        expected = ss.get_trigger_armed_snapshot()
+        with patch("dashboard.shared_state.set_trigger_armed") as mock_set:
+            assert handle_set_capture_trigger(payload) == expected
+        mock_set.assert_not_called()
 
     def test_valid_band_armed_true_calls_through(self):
         with patch("dashboard.shared_state.set_trigger_armed") as mock_set:
@@ -1419,7 +1459,7 @@ class TestRunSocketio:
 
 @pytest.fixture(params=[("hackrf", "HackRF One"), ("plutosdr", "ADALM-PLUTO")])
 def known_device_stats(request: pytest.FixtureRequest) -> tuple[dict, dict]:
-    """Run one stats iteration and verify calls to the real device helpers."""
+    """Poll stats once, checking device helpers and the global armed snapshot."""
     class _StopStats(Exception):
         """End the stats loop at its second sleep call."""
 
@@ -1428,6 +1468,9 @@ def known_device_stats(request: pytest.FixtureRequest) -> tuple[dict, dict]:
         "device": device,
         "unsupported_bands": ss.unsupported_bands_for_device(device),
         "current_device_display": display_name,
+        "trigger_armed": {
+            band: band == "ism" for band in ss.TRIGGER_ARMABLE_BANDS
+        },
     }
     saved_device = server._device_ref
     saved_scanner = server._scanner_ref
@@ -1450,6 +1493,10 @@ def known_device_stats(request: pytest.FixtureRequest) -> tuple[dict, dict]:
                 "dashboard.shared_state.display_name_for_device",
                 wraps=ss.display_name_for_device,
             ) as display_name_lookup,
+            patch(
+                "dashboard.shared_state.get_trigger_armed_snapshot",
+                return_value=expected["trigger_armed"],
+            ) as trigger_snapshot,
         ):
             server.start_server("127.0.0.1", 5000, device=None, scanner=None)
             targets = [
@@ -1464,6 +1511,7 @@ def known_device_stats(request: pytest.FixtureRequest) -> tuple[dict, dict]:
             assert sleep.call_count == 2
             unsupported_bands.assert_called_once_with(device)
             display_name_lookup.assert_called_once_with(device)
+            trigger_snapshot.assert_called_once_with()
             emit.assert_called_once()
             event_name, payload = emit.call_args.args
             assert event_name == "system_stats"
@@ -1476,7 +1524,14 @@ def known_device_stats(request: pytest.FixtureRequest) -> tuple[dict, dict]:
 
 
 class TestSystemStatsDeviceField:
-    """Runtime guards for device helpers and device-aware stats payloads."""
+    """Runtime guards for device helpers and the shared trigger snapshot."""
+
+    def test_emit_stats_includes_trigger_armed_snapshot(
+        self, known_device_stats: tuple[dict, dict],
+    ) -> None:
+        """Stats forward the shared-state helper's complete armed snapshot."""
+        payload, expected = known_device_stats
+        assert payload["trigger_armed"] == expected["trigger_armed"]
 
     def test_emit_stats_uses_device_helpers(
         self, known_device_stats: tuple[dict, dict],

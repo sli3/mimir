@@ -121,8 +121,8 @@ def handle_set_focus(data: dict) -> None:
 
 
 @_server.socketio.on("set_capture_trigger")
-def handle_set_capture_trigger(data):
-    """Arm or disarm the bandwidth-edge auto-capture trigger for a band.
+def handle_set_capture_trigger(data: object) -> dict[str, bool]:
+    """Set a band's auto-capture armed flag and acknowledge the global state.
 
     Independent of set_focus_frequency: this handler does NOT touch
     shared_state.current_band or the scanner focus.
@@ -134,8 +134,8 @@ def handle_set_capture_trigger(data):
 
     Defensive by design, mirroring handle_set_focus: a malformed browser
     message must never crash the socket thread. An unknown or
-    non-armable band logs a warning and returns without raising. Only an
-    explicit bool is honoured for "armed"; any other type (string, int,
+    non-armable band logs a warning and returns the snapshot without raising.
+    Only an explicit bool is honoured for "armed"; any other type (string, int,
     list, None, missing key) coerces to False, because disarm is the
     safe direction for a malformed message.
 
@@ -143,15 +143,18 @@ def handle_set_capture_trigger(data):
         data: Dict from the browser with keys "band" (a
               TRIGGER_ARMABLE_BANDS key, e.g. "adsb") and "armed"
               (bool). Non-dict payloads and missing keys are tolerated.
+
+    Returns:
+        A locked copy of all armed flags for the client acknowledgement,
+        including when the payload is malformed or the band is rejected.
     """
-    try:
-        band = data.get("band")
-    except AttributeError:
-        # Non-dict payload (e.g. a bare string) - nothing to parse.
+    if not isinstance(data, dict):
+        # Non-dict payload: acknowledge the current state without parsing.
         logger.warning(
             "Ignoring malformed set_capture_trigger payload: %r", data
         )
-        return
+        return shared_state.get_trigger_armed_snapshot()
+    band = data.get("band")
     # isinstance guard first: `in` on a frozenset raises TypeError for
     # unhashable types (e.g. a list), and this handler must never raise.
     if not isinstance(band, str) or band not in shared_state.TRIGGER_ARMABLE_BANDS:
@@ -159,7 +162,7 @@ def handle_set_capture_trigger(data):
             "Ignoring set_capture_trigger for unknown or non-armable band %r",
             band,
         )
-        return
+        return shared_state.get_trigger_armed_snapshot()
     raw = data.get("armed")
     try:
         # Strict coercion: only an explicit bool passes through. Any
@@ -169,3 +172,4 @@ def handle_set_capture_trigger(data):
     except (TypeError, ValueError):
         armed = False
     shared_state.set_trigger_armed(band, armed)
+    return shared_state.get_trigger_armed_snapshot()

@@ -75,6 +75,7 @@ def start_server(
                   (scan_count, queue_depth, llm_last_inference_ms) instead
                   of zeros. Demo scan_count counts replayed chunks; demo
                   band limits supplement the device's unsupported bands.
+                  Stats also report the global per-band trigger armed flags.
 
     After calling start_server(), the broadcast functions are attached
     as attributes on the function itself:
@@ -93,7 +94,7 @@ def start_server(
     t.start()
 
     def emit_stats() -> None:
-        """Report DEMO or live hardware status and merge demo band limits.
+        """Report device status, band limits and global trigger armed flags.
 
         Live status uses _compute_hackrf_status(); device reasons take priority.
         """
@@ -148,6 +149,7 @@ def start_server(
                 # Friendly device name, falling back to the raw unknown key.
                 "current_device_display": device_display,
                 "unsupported_bands": unsupported_map,
+                "trigger_armed": shared_state.get_trigger_armed_snapshot(),
             }
             _server.socketio.emit("system_stats", data)
 
