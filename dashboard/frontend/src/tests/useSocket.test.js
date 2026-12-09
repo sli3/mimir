@@ -6,7 +6,10 @@ vi.mock('socket.io-client', () => ({
   io: vi.fn(),
 }))
 
-import { useSocket, ADSB_AIRCRAFT_CUTOFF_MS, ADSB_PRUNE_INTERVAL_MS } from '../hooks/useSocket.js'
+import {
+  useSocket, useSocketConnection, ADSB_AIRCRAFT_CUTOFF_MS, ADSB_PRUNE_INTERVAL_MS,
+} from '../hooks/useSocket.js'
+import SocketProvider from '../components/SocketProvider.jsx'
 import { mergeAircraftRecord } from '../utils/mergeAircraftRecord.js'
 import { io } from 'socket.io-client'
 
@@ -1708,6 +1711,144 @@ describe('useSocket', () => {
       // Inputs must not be mutated by the merge
       expect(prev.altitude_ft).toBe(37000)
       expect(data.receivedAt).toBeUndefined()
+    })
+  })
+
+  // ------------------------------------------------------------------
+  // rf#145 — one shared connection across in-place page switches
+  // ------------------------------------------------------------------
+  describe('shared connection (SocketProvider)', () => {
+    /** Wrap hooks in a provider with the given focus-control flag. */
+    const providerWrapper = (controlsFocus) => function ProviderWrapper({ children }) {
+      return createElement(SocketProvider, { controlsFocus }, children)
+    }
+
+    /** Count set_focus_frequency emits on the mock socket. */
+    const focusEmits = () => mockSocket.emit.mock.calls
+      .filter(([event]) => event === 'set_focus_frequency')
+
+    beforeEach(() => {
+      io.mockClear()
+    })
+
+    it('shares ONE io() call and the same data between several consumers', () => {
+      const { result } = renderHook(() => ({
+        first: useSocket(),
+        second: useSocket({ skipInitialRetune: true }),
+      }), { wrapper: providerWrapper(true) })
+      expect(io).toHaveBeenCalledTimes(1)
+      act(() => eventHandlers['scan_result'][0]({
+        center_freq_hz: 98000000, signal_type: 'FM', timestamp: '2026-12-09T00:00:00',
+      }))
+      expect(result.current.first.scanResults).toHaveLength(1)
+      expect(result.current.second).toBe(result.current.first)
+    })
+
+    it('opens a single connection for a dashboard-like tree and emits focus once', () => {
+      // DashboardPage controls focus; WaterfallPanel is a read-only consumer.
+      renderHook(() => {
+        useSocket()
+        useSocket({ skipInitialRetune: true })
+      }, { wrapper: providerWrapper(true) })
+      expect(io).toHaveBeenCalledTimes(1)
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toEqual([['set_focus_frequency', { freq_hz: 98000000 }]])
+    })
+
+    it('still opens its own socket without a provider', () => {
+      const { result } = renderHook(() => useSocket())
+      expect(io).toHaveBeenCalledTimes(1)
+      act(() => eventHandlers['connect'][0]())
+      expect(result.current.isConnected).toBe(true)
+    })
+
+    it('opens no socket, listener or timer when disabled', () => {
+      vi.useFakeTimers()
+      try {
+        const timersBefore = vi.getTimerCount()
+        const { result } = renderHook(() => useSocketConnection({ enabled: false }))
+        expect(io).not.toHaveBeenCalled()
+        expect(mockSocket.on).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(timersBefore)
+        act(() => result.current.focusFrequency(1090000000))
+        expect(mockSocket.emit).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('emits no focus on a reconnect while focus control is off', () => {
+      const { rerender } = renderHook(
+        ({ skip }) => useSocketConnection({ skipInitialRetune: skip }),
+        { initialProps: { skip: false } },
+      )
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toHaveLength(1)
+      rerender({ skip: true })
+      mockSocket.emit.mockClear()
+      act(() => eventHandlers['disconnect'][0]())
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toHaveLength(0)
+    })
+
+    it('emits focus on a reconnect while focus control is on', () => {
+      renderHook(() => useSocketConnection({ skipInitialRetune: false }))
+      act(() => eventHandlers['connect'][0]())
+      act(() => eventHandlers['disconnect'][0]())
+      mockSocket.emit.mockClear()
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toEqual([['set_focus_frequency', { freq_hz: 98000000 }]])
+    })
+
+    it('does not adopt focus from stats while control is off, and does once it is on', () => {
+      const stats = {
+        active_frequency_hz: 915000000,
+        unsupported_bands: { fm_broadcast: 'Below tuning range' },
+      }
+      const { result, rerender } = renderHook(
+        ({ skip }) => useSocketConnection({ skipInitialRetune: skip }),
+        { initialProps: { skip: true } },
+      )
+      act(() => eventHandlers['system_stats'][0](stats))
+      expect(result.current.focusedFreq).toBe(98000000)
+      rerender({ skip: false })
+      act(() => eventHandlers['system_stats'][0](stats))
+      expect(result.current.focusedFreq).toBe(915000000)
+    })
+
+    it('emits the current focus once when control switches on while connected', () => {
+      const { result, rerender } = renderHook(
+        ({ skip }) => useSocketConnection({ skipInitialRetune: skip }),
+        { initialProps: { skip: true } },
+      )
+      mockSocket.connected = true
+      act(() => eventHandlers['connect'][0]())
+      act(() => result.current.focusFrequency(1090000000))
+      mockSocket.emit.mockClear()
+      rerender({ skip: false })
+      expect(focusEmits()).toEqual([['set_focus_frequency', { freq_hz: 1090000000 }]])
+      rerender({ skip: false })
+      expect(focusEmits()).toHaveLength(1)
+    })
+
+    it('emits nothing when control switches on while disconnected, then once on connect', () => {
+      const { rerender } = renderHook(
+        ({ skip }) => useSocketConnection({ skipInitialRetune: skip }),
+        { initialProps: { skip: true } },
+      )
+      mockSocket.connected = false
+      rerender({ skip: false })
+      expect(focusEmits()).toHaveLength(0)
+      mockSocket.connected = true
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toEqual([['set_focus_frequency', { freq_hz: 98000000 }]])
+    })
+
+    it('does not double-emit on connect when mounted with control on', () => {
+      mockSocket.connected = true
+      renderHook(() => useSocketConnection({ skipInitialRetune: false }))
+      act(() => eventHandlers['connect'][0]())
+      expect(focusEmits()).toHaveLength(1)
     })
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react'
 import { io } from 'socket.io-client'
 import { mergeAircraftRecord } from '../utils/mergeAircraftRecord.js'
 import { freqMatches } from '../utils/frequency.js'
@@ -207,7 +207,15 @@ const INITIAL_AI_REASONING = {
 }
 
 /**
- * Subscribe to the Mimir SocketIO event stream once per mount.
+ * The app-wide shared connection value, provided by `SocketProvider`.
+ * Null when no provider is mounted, in which case `useSocket` opens its own.
+ */
+export const SocketContext = createContext(null)
+
+/**
+ * Open and own one Mimir SocketIO connection, unless `enabled` is false.
+ * Used once by `SocketProvider` for the shared app connection, and by
+ * `useSocket` when no provider is mounted.
  * Restore validated catch_up_snapshot history, prepending live events received
  * for this connection and deduplicating by exact payload/timestamp strings.
  * Drop unknown snapshot keys before storing or keying validated records.
@@ -223,13 +231,20 @@ const INITIAL_AI_REASONING = {
  * @param {Object} [options] - Hook options.
  * @param {boolean} [options.skipInitialRetune=false] - If true, do not emit
  *   `set_focus_frequency` on socket connect or adopt focus from stats.
- *   Used by read-only display pages
+ *   Used for read-only display pages
  *   (e.g. /radar) that should observe the stream without controlling the SDR.
- *   Fixed per caller for the lifetime of the mounted subscription.
+ *   May change while mounted: handlers read it through a ref, and a change
+ *   from true to false while connected re-sends the current focus once.
+ * @param {boolean} [options.enabled=true] - If false, open no socket,
+ *   register no listener and start no prune timer, so nothing is sent to or
+ *   received from the server. The instance is then only a hook-order
+ *   placeholder behind a `SocketProvider`, and `useSocket` discards its
+ *   return value. Its controls emit nothing, but `focusFrequency` still
+ *   updates its local focus and resets its local AI reasoning.
  * @returns {Object} Socket state plus focus and capture-trigger controls;
  *   triggerArmed stays null until a valid server snapshot arrives.
  */
-export function useSocket({ skipInitialRetune = false } = {}) {
+export function useSocketConnection({ skipInitialRetune = false, enabled = true } = {}) {
   const [scanResults, setScanResults] = useState([])
   const [spectrumUpdates, setSpectrumUpdates] = useState([])
   const [systemStats, setSystemStats] = useState(null)
@@ -256,8 +271,32 @@ export function useSocket({ skipInitialRetune = false } = {}) {
   const psdMapRef = useRef({})
   const focusedFreqRef = useRef(98000000)
   const catchUpLiveRef = useRef(emptyCatchUpLive())
+  // Whether this connection currently leaves focus control to others. The
+  // socket handlers read this ref, so the flag can change without reopening.
+  const skipFocusRef = useRef(skipInitialRetune)
+  // The flag value seen by the previous run of the focus-flag effect, so a
+  // strict change from skip to control can be detected (never on mount).
+  const prevSkipFocusRef = useRef(skipInitialRetune)
 
   useEffect(() => {
+    // Update the flag ref FIRST, so any handler that runs after this effect
+    // sees the new value; the return-to-control emit below comes after it.
+    skipFocusRef.current = skipInitialRetune
+    const wasSkipping = prevSkipFocusRef.current
+    prevSkipFocusRef.current = skipInitialRetune
+    // Returning to the dashboard re-sends the shared current focus, not the
+    // 98 MHz default a full page reload would send. If the socket is not
+    // connected yet, the connect handler sends it instead, so never both.
+    const socket = socketRef.current
+    if (enabled && wasSkipping && !skipInitialRetune && socket && socket.connected
+      && focusedFreqRef.current !== null) {
+      socket.emit('set_focus_frequency', { freq_hz: focusedFreqRef.current })
+    }
+  }, [skipInitialRetune, enabled])
+
+  useEffect(() => {
+    // A disabled connection defers to a shared provider: no socket at all.
+    if (!enabled) return undefined
     // A new socket starts fresh even when cleanup removed the disconnect handler.
     catchUpLiveRef.current = emptyCatchUpLive()
     const socket = io(SOCKET_URL)
@@ -265,8 +304,9 @@ export function useSocket({ skipInitialRetune = false } = {}) {
 
     socket.on('connect', () => {
       // Buffered snapshots and live events may already have arrived for this socket.
+      // Every (re)connect re-sends the focus only while this connection controls it.
       setIsConnected(true)
-      if (!skipInitialRetune && focusedFreqRef.current !== null) {
+      if (!skipFocusRef.current && focusedFreqRef.current !== null) {
         socket.emit('set_focus_frequency', { freq_hz: focusedFreqRef.current })
       }
     })
@@ -373,7 +413,8 @@ export function useSocket({ skipInitialRetune = false } = {}) {
         setTriggerArmed(data.trigger_armed)
       }
       const activeFrequency = data.active_frequency_hz
-      if (skipInitialRetune || typeof activeFrequency !== 'number'
+      // Read the ref, not the option, so a focus-control change applies at once.
+      if (skipFocusRef.current || typeof activeFrequency !== 'number'
         || !(activeFrequency > 0) || freqMatches(activeFrequency, focusedFreqRef.current)) return
 
       const unsupportedBands = data.unsupported_bands
@@ -478,8 +519,8 @@ export function useSocket({ skipInitialRetune = false } = {}) {
       socket.off('adsb_aircraft')
       socket.disconnect()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- Open once per mount; skipInitialRetune is a fixed per-caller option read by handlers.
-  }, [])
+  // Open once per mount (or when enabled changes); handlers read skipInitialRetune through skipFocusRef.
+  }, [enabled])
 
   const focusFrequency = useCallback((freqHz) => {
     setFocusedFreq(freqHz)
@@ -546,4 +587,21 @@ export function useSocket({ skipInitialRetune = false } = {}) {
     acarsRawLog,
     aisRawLog,
   }
+}
+
+/**
+ * Return Mimir socket state and controls: the shared `SocketProvider` value
+ * when one is mounted, otherwise a connection owned by this caller.
+ * Both hooks are always called, so hook order stays stable; the caller's own
+ * connection is disabled (opens no socket) whenever a provider is present,
+ * and its options are then ignored in favour of the provider's.
+ *
+ * @param {Object} [options] - Options for the caller's own connection; see
+ *   `useSocketConnection`. `skipInitialRetune` marks a read-only consumer.
+ * @returns {Object} Socket state plus focus and capture-trigger controls.
+ */
+export function useSocket(options = {}) {
+  const shared = useContext(SocketContext)
+  const own = useSocketConnection({ ...options, enabled: shared === null })
+  return shared ?? own
 }
