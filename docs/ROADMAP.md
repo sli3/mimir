@@ -91,32 +91,42 @@ and App.jsx splits and the field calibration session are done. At most one
 feature card in progress at a time after that, and every feature must pass a
 hardware check before it moves to done.
 
-1. **Receiver reference position fix** — `modules/adsb/constants.py` `ADELAIDE_LAT`/`ADELAIDE_LON`
-   are still a CBD placeholder at 2dp, not the actual receiver location. Wrong origin for
-   all bearing/range/θ math downstream. Must ship *before* the anomaly flag strip below,
-   since that work depends on correct positions. Fix = real coords at 5dp + rewrite the
-   stale comment block + consider renaming to `RECEIVER_LAT`/`RECEIVER_LON`.
+*Status, checked 2026-12-09:* the server.py split (rf#20, rf#21) and the
+App.jsx split (rf#24, rf#25, rf#26) are done. The field calibration session
+(rf#72) is still to come: `core/config/bands.py` still marks several values
+"PROVISIONAL pending rf#72 field session".
 
-2. **Anomaly flag strip** — design already locked (see the private mimir-wiki archive: continuous anomaly flag
-   strip note). Three flags v1: emergency squawk, high turn rate, rapid altitude change.
-   Blocked on item 1 above.
+1. **Aviation/AIS threshold calibration** — flip-flop at 127.0 MHz traced to placeholder
+   thresholds sitting inside noise variance. The aviation (6.0 dB) and AIS (5.0 dB)
+   `signal_threshold_db` values in `core/config/bands.py` are still placeholders. Correct
+   fix is a live sweep for both bands with the `diagnose threshold` tool
+   (`tools/diagnose/threshold.py`, which replaced `diagnose_threshold.py` in rf#87), run
+   by Prin, not a debounce workaround. Belongs with the rf#72 field session.
 
-3. **Δr precision fix** — `PathPredictionPanel.jsx`'s `.toFixed(1)` rounds range rate to
-   "0.0nm/s" for virtually every real contact. Fix: 2–3 decimals, or express in knots.
+2. **Live auto-capture trigger verification** — Phase 65's fixes shipped the code path.
+   The old blocker is cleared: `tools/diagnose/threshold.py` passes each band's
+   `trace_key` (wiring added in `c87504d`). Since rf#71 the trigger compares occupied
+   bandwidth with `trigger_min_bandwidth_hz` in `core/config/bands.py`, not SNR. What
+   remains is Prin's live hardware check against real ADS-B traffic.
 
-4. **Aviation/AIS threshold calibration** — flip-flop at 127.0 MHz traced to placeholder
-   thresholds sitting inside noise variance. Correct fix is a live `diagnose_threshold.py`
-   sweep for both bands, not a debounce workaround.
+3. **Projection accuracy tracking** — unblocked: the receiver position fix and the
+   anomaly strip it waited on are done (below). Still open.
 
-5. **Live SNR trigger verification** — Phase 65's fixes shipped the code path, but live
-   hardware verification against real ADS-B traffic is still blocked on
-   `diagnose_threshold.py` gaining `trace_key` plumbing first.
+4. **ChromaDB similar-trajectory recall** — the open question is answered:
+   `embeddings/store.py` keeps one collection, `spectrum_signals`, of spectrum
+   fingerprint embeddings. Trajectory recall would need its own collection or store.
+   Still open.
 
-6. **Projection accuracy tracking** — after the receiver position fix and anomaly strip
-   are both stable.
+### Done since this list was written (checked 2026-12-09)
 
-7. **ChromaDB similar-trajectory recall** — still an open question whether ChromaDB
-   currently stores anything trajectory-shaped, or only signal fingerprints.
+- ~~**Receiver reference position fix**~~ — Phase 57 (`61d4a92`) replaced the CBD
+  placeholder with the receiver position at 5 dp, and rf#67 (`625682f`) renamed the
+  constants to `RECEIVER_LAT`/`RECEIVER_LON` in `modules/adsb/constants.py`.
+- ~~**Anomaly flag strip**~~ — Phase 58 (`90b0d0d`): `PathPredictionPanel.jsx` renders
+  the strip with emergency squawk, rapid climb or descent, and high turn rate flags.
+- ~~**Δr precision fix**~~ — Phase 58 (`90b0d0d`): `RadarScopePanel.jsx` shows
+  `deltaRNmPerSec` (the RANGE rate in nm/s, not the bearing rate
+  `delta_r_deg_per_sec`) with `toFixed(2)`.
 
 ---
 
