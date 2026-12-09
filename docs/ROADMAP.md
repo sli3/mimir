@@ -132,9 +132,9 @@ App.jsx split (rf#24, rf#25, rf#26) are done. The field calibration session
 
 ## Queued, not yet scoped
 
-- **Raw Capture & Replay — design session.** Needs a dedicated design conversation
-  before any `/build` prompt. Open questions: trigger mechanism, disk budget, replay UX,
-  exact hook point.
+- ~~**Raw Capture & Replay — design session.**~~ Shipped as Phase 70 (replay tool and
+  `POST /api/replay`) and Phase 71 (`/replay` page and `GET /api/captures`); see their
+  entries below. (Checked 2026-12-09.)
 - **NOAA / Meteor-M2 satellite module** — after current phases are stable.
 - **V-dipole antenna validation** — SDR++ check, then NOAA pass at heavens-above.com,
   then AIS at 162.000 MHz, then revalidate `BAND_PROFILES` gain values.
