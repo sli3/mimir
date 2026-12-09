@@ -82,6 +82,7 @@ def start_server(
         start_server._broadcast_fn        — emit a scan_result event
         start_server._broadcast_spectrum_fn — emit spectrum_update at up to
             30 Hz with PSD values rounded to one decimal place
+    Scan-result payloads are recorded to the catch-up buffer before emission.
     """
     _server._device_ref = device
     _server._scanner_ref = scanner
@@ -172,6 +173,7 @@ def start_server(
         per-bin max-hold ratio method.
         A missing SNR margin is sent as None. Focus and SocketIO are read
         from dashboard.server on each call.
+        The payload is recorded to the catch-up buffer before emission.
 
         Args:
             scan_result: The ScanResult dataclass instance to broadcast.
@@ -212,6 +214,7 @@ def start_server(
             "chroma_distance": fp.get("chroma_distance"),
             "source": "fingerprint",
         }
+        _server._catch_up.record_scan_result(data)
         _server.socketio.emit("scan_result", data)
 
     last_spectrum_emit_time: float | None = None

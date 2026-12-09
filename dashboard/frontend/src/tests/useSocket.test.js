@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
+import { StrictMode, createElement } from 'react'
 
 vi.mock('socket.io-client', () => ({
   io: vi.fn(),
@@ -506,7 +507,746 @@ describe('useSocket', () => {
     const { unmount } = renderHook(() => useSocket())
     unmount()
     expect(mockSocket.off).toHaveBeenCalled()
+    // Catch-up subscriptions must be removed along with the live listeners.
+    expect(mockSocket.off).toHaveBeenCalledWith('catch_up_snapshot')
     expect(mockSocket.disconnect).toHaveBeenCalled()
+  })
+
+  describe('catch_up_snapshot', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('replaces pre-reconnect lists in newest-first order with their existing caps', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      const timestamp = (index) => new Date(now - 300000 + index * 1000).toISOString()
+      vi.setSystemTime(now - 400000)
+      const { result } = renderHook(() => useSocket())
+      const handler = eventHandlers['catch_up_snapshot'][0]
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['scan_result'][0]({ center_freq_hz: 98000000, timestamp: timestamp(-1) })
+        eventHandlers['acars_message'][0]({ registration: 'live', raw: 'live', timestamp: timestamp(-1) })
+        eventHandlers['ais_message'][0]({ mmsi: 'live', raw: 'live', timestamp: timestamp(-1) })
+        eventHandlers['adsb_aircraft'][0]({ icao: 'ICAO0', raw_hex: 'live', timestamp: timestamp(-1) })
+      })
+      vi.setSystemTime(now)
+      // A reconnect discards pending events from the earlier connection.
+      act(() => {
+        eventHandlers['disconnect'][0]()
+        eventHandlers['connect'][0]()
+      })
+      const scans = Array.from({ length: 230 }, (_, index) => ({
+        center_freq_hz: 98000000, timestamp: timestamp(index),
+      }))
+      const acars = Array.from({ length: 60 }, (_, index) => ({
+        registration: index === 59 ? '' : `VH-${index}`, raw: `ACARS ${index}`, timestamp: timestamp(index),
+      }))
+      const ais = Array.from({ length: 60 }, (_, index) => ({
+        mmsi: index === 59 ? '' : String(index), raw: `AIS ${index}`, timestamp: timestamp(index),
+      }))
+      const raw = Array.from({ length: 60 }, (_, index) => ({
+        icao: `ICAO${index}`, raw_hex: `HEX${index}`, timestamp: timestamp(index),
+      }))
+      const aircraft = Array.from({ length: 55 }, (_, index) => ({
+        icao: `ICAO${index}`, timestamp: new Date().toISOString(),
+      }))
+      const snapshot = {
+        scan_results: scans, acars_messages: acars, ais_messages: ais,
+        adsb_aircraft: aircraft, adsb_raw: raw, trigger_armed: { adsb: true },
+      }
+      act(() => handler(snapshot))
+      // Receiving the same history again must not append duplicate entries.
+      act(() => handler(snapshot))
+      expect(result.current.scanResults).toEqual(scans.slice(-200).reverse())
+      expect(result.current.acarsMessages).toEqual(acars.slice(-20).reverse())
+      expect(result.current.aisMessages).toEqual(ais.slice(-20).reverse())
+      expect(result.current.acarsRawLog).toHaveLength(50)
+      expect(result.current.acarsRawLog[0]).toEqual({
+        registration: '---', raw: 'ACARS 59', timestamp: timestamp(59),
+      })
+      expect(result.current.acarsRawLog[49].timestamp).toBe(timestamp(10))
+      expect(result.current.aisRawLog).toHaveLength(50)
+      expect(result.current.aisRawLog[0]).toEqual({ mmsi: '---', raw: 'AIS 59', timestamp: timestamp(59) })
+      expect(result.current.aisRawLog[49].timestamp).toBe(timestamp(10))
+      expect(result.current.adsbRawLog).toEqual(raw.slice(-50).reverse())
+      expect(result.current.adsbAircraft.ICAO0.raw_hex).toBeUndefined()
+      expect(result.current.adsbAircraftHistory).toHaveLength(50)
+      expect(result.current.adsbAircraftHistory.map((record) => record.icao))
+        .toEqual(aircraft.slice(-50).reverse().map((record) => record.icao))
+      expect(result.current.triggerArmed).toEqual({ adsb: true })
+      // Reversing and restoring must not mutate the received snapshot.
+      expect(snapshot.scan_results[0].timestamp).toBe(timestamp(0))
+      expect(snapshot.adsb_aircraft[0]).not.toHaveProperty('receivedAt')
+    })
+
+    describe.each([
+      ['scan_result', 'scan_results', 'scanResults', { center_freq_hz: 98000000 }, null],
+      ['acars_message', 'acars_messages', 'acarsMessages', { registration: 'VH-ABC', raw: 'ACARS' }, 'acarsRawLog'],
+      ['ais_message', 'ais_messages', 'aisMessages', { mmsi: '123456789', raw: '!AIVDM' }, 'aisRawLog'],
+      ['adsb_aircraft', 'adsb_raw', 'adsbRawLog', { icao: 'ABCDEF', raw_hex: '8DABCDEF' }, null],
+    ])('%s snapshot races', (event, snapshotKey, stateKey, fields, rawStateKey) => {
+      it.each([
+        ['2026-12-09T00:00:00.123100Z', '2026-12-09T00:00:00.123900Z'],
+        ['2026-12-09T00:00:01Z', '2026-12-09T00:00:00Z'],
+      ])('keeps post-connect live events ahead of the snapshot regardless of clock precision (%s, %s)', (snapshotTime, liveTime) => {
+        const { result } = renderHook(() => useSocket())
+        const snapshotRecord = { ...fields, timestamp: snapshotTime }
+        const live = { ...fields, timestamp: liveTime }
+        // Microseconds and skewed clocks must not affect connection order.
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](live)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [snapshotRecord] })
+        })
+        expect(result.current[stateKey]).toEqual([live, snapshotRecord])
+        if (rawStateKey) {
+          expect(result.current[rawStateKey].map((record) => record.timestamp))
+            .toEqual([liveTime, snapshotTime])
+        }
+        if (event === 'scan_result') {
+          expect(result.current.aiReasoning.timestamp).toBe(liveTime)
+        }
+      })
+
+      it('keeps a live event when the snapshot list is empty', () => {
+        const { result } = renderHook(() => useSocket())
+        const live = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](live)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [] })
+        })
+        expect(result.current[stateKey]).toEqual([live])
+        if (rawStateKey) expect(result.current[rawStateKey]).toHaveLength(1)
+      })
+
+      it('keeps buffered live events when connect fires before their snapshot', () => {
+        const { result } = renderHook(() => useSocket())
+        const live = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        // Socket.IO can deliver buffered events before acknowledging connect.
+        act(() => {
+          eventHandlers[event][0](live)
+          eventHandlers['connect'][0]()
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [] })
+        })
+        expect(result.current[stateKey]).toEqual([live])
+        if (rawStateKey) expect(result.current[rawStateKey]).toHaveLength(1)
+      })
+
+      it('does not double a live event also present in the snapshot', () => {
+        const { result } = renderHook(() => useSocket())
+        const live = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        // Equal payloads with a different wire key order are still duplicates.
+        const duplicate = Object.fromEntries(Object.entries(live).reverse())
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](live)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [live, duplicate] })
+        })
+        act(() => eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [duplicate] }))
+        expect(result.current[stateKey]).toEqual([live])
+        if (rawStateKey) expect(result.current[rawStateKey]).toHaveLength(1)
+      })
+
+      it('removes unknown keys before storing and deduplicating restored records', () => {
+        const { result } = renderHook(() => useSocket())
+        const record = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        const extra = { ...record, unexpected: { nested: 'ignored' }, extra_scalar: 123 }
+        // An extra field must not cause an otherwise valid record to be dropped.
+        act(() => eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [extra] }))
+        expect(result.current[stateKey]).toEqual([record])
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](record)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [record, extra] })
+        })
+        expect(result.current[stateKey]).toEqual([record])
+        expect(result.current[stateKey][0]).not.toHaveProperty('unexpected')
+        expect(result.current[stateKey][0]).not.toHaveProperty('extra_scalar')
+        if (rawStateKey) expect(result.current[rawStateKey]).toHaveLength(1)
+        // Cleaning must not mutate the payload received from the server.
+        expect(extra.unexpected).toEqual({ nested: 'ignored' })
+        expect(extra.extra_scalar).toBe(123)
+      })
+
+      it('keeps an overlapping live event in snapshot order behind later snapshot entries', () => {
+        const { result } = renderHook(() => useSocket())
+        const live = { ...fields, timestamp: '2026-12-09T00:00:00.123100Z' }
+        const latest = { ...fields, timestamp: '2026-12-09T00:00:00.123900Z' }
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](live)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [live, latest] })
+        })
+        expect(result.current[stateKey]).toEqual([latest, live])
+        if (rawStateKey) {
+          expect(result.current[rawStateKey].map((record) => record.timestamp))
+            .toEqual([latest.timestamp, live.timestamp])
+        }
+      })
+
+      it('clears pending live entries after the snapshot is applied', () => {
+        const { result } = renderHook(() => useSocket())
+        const live = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](live)
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [] })
+        })
+        expect(result.current[stateKey]).toEqual([live])
+        act(() => eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [] }))
+        expect(result.current[stateKey]).toEqual([])
+        if (rawStateKey) expect(result.current[rawStateKey]).toEqual([])
+      })
+
+      it('replaces entries from before the latest connect even when their timestamp is later', () => {
+        const { result } = renderHook(() => useSocket())
+        const oldConnection = { ...fields, timestamp: '2026-12-09T00:00:02Z' }
+        const snapshotRecord = { ...fields, timestamp: '2026-12-09T00:00:01Z' }
+        act(() => {
+          eventHandlers['connect'][0]()
+          eventHandlers[event][0](oldConnection)
+          eventHandlers['disconnect'][0]()
+          eventHandlers['connect'][0]()
+          eventHandlers['catch_up_snapshot'][0]({ [snapshotKey]: [snapshotRecord] })
+        })
+        expect(result.current[stateKey]).toEqual([snapshotRecord])
+        if (rawStateKey) {
+          expect(result.current[rawStateKey].map((record) => record.timestamp))
+            .toEqual([snapshotRecord.timestamp])
+        }
+        if (event === 'scan_result') {
+          expect(result.current.aiReasoning.timestamp).toBe(snapshotRecord.timestamp)
+        }
+      })
+    })
+
+    it.each(['before', 'after'])('restores a reconnect snapshot %s connect without retaining the old connection', (ordering) => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date(now - 1000).toISOString()
+      const scan = {
+        center_freq_hz: 98000000, timestamp, signal_type: 'fm_broadcast',
+        confidence: 'high', confidence_score: 0.9, reasoning: 'restored reasoning',
+      }
+      const acars = { registration: 'VH-NEW', raw: 'restored ACARS', timestamp }
+      const ais = { mmsi: '123456789', raw: 'restored AIS', timestamp }
+      const aircraft = { icao: 'ABCDEF', callsign: 'RESTORED', altitude_ft: 30000, timestamp }
+      const raw = { icao: aircraft.icao, raw_hex: '8DABCDEF', timestamp }
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['scan_result'][0]({ ...scan, reasoning: 'old reasoning' })
+        eventHandlers['acars_message'][0]({ ...acars, raw: 'old ACARS' })
+        eventHandlers['ais_message'][0]({ ...ais, raw: 'old AIS' })
+        eventHandlers['adsb_aircraft'][0]({
+          ...aircraft, callsign: 'OLD', altitude_ft: 10000, raw_hex: 'OLD FRAME',
+        })
+        eventHandlers['adsb_aircraft'][0]({ icao: 'ABSENT', timestamp })
+      })
+      expect(result.current.aiReasoning.reasoning).toBe('old reasoning')
+      act(() => {
+        eventHandlers['disconnect'][0]()
+        if (ordering === 'after') eventHandlers['connect'][0]()
+        // The default server sends its snapshot before the reconnect acknowledgement.
+        eventHandlers['catch_up_snapshot'][0]({
+          scan_results: [scan], acars_messages: [acars], ais_messages: [ais],
+          adsb_aircraft: [aircraft], adsb_raw: [raw],
+        })
+      })
+      expect(result.current.scanResults).toEqual([scan])
+      expect(result.current.aiReasoning).toMatchObject({
+        reasoning: scan.reasoning, timestamp, confidence_score: 0.9,
+      })
+      expect(result.current.acarsMessages).toEqual([acars])
+      expect(result.current.acarsRawLog).toEqual([acars])
+      expect(result.current.aisMessages).toEqual([ais])
+      expect(result.current.aisRawLog).toEqual([ais])
+      expect(result.current.adsbAircraft).toEqual({
+        ABCDEF: { ...aircraft, receivedAt: now - 1000 },
+      })
+      expect(result.current.adsbAircraftHistory).toEqual([result.current.adsbAircraft.ABCDEF])
+      expect(result.current.adsbRawLog).toEqual([raw])
+      if (ordering === 'before') {
+        expect(result.current.isConnected).toBe(false)
+        act(() => eventHandlers['connect'][0]())
+      }
+      expect(result.current.isConnected).toBe(true)
+      expect(result.current.aiReasoning.reasoning).toBe(scan.reasoning)
+    })
+
+    it('starts a remounted socket with empty live memory even without a disconnect callback', () => {
+      const first = renderHook(() => useSocket())
+      const timestamp = new Date().toISOString()
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['scan_result'][0]({
+          center_freq_hz: 98000000, timestamp, reasoning: 'old reasoning',
+        })
+        eventHandlers['adsb_aircraft'][0]({ icao: 'OLD', callsign: 'OLD', timestamp })
+      })
+      // Cleanup removes listeners before disconnecting; the mock fires no callback.
+      first.unmount()
+      const { result } = renderHook(() => useSocket())
+      const scan = { center_freq_hz: 98000000, timestamp, reasoning: 'restored reasoning' }
+      act(() => eventHandlers['catch_up_snapshot'][1]({
+        scan_results: [scan], adsb_aircraft: [], adsb_raw: [],
+        acars_messages: [], ais_messages: [],
+      }))
+      expect(result.current.scanResults).toEqual([scan])
+      expect(result.current.aiReasoning.reasoning).toBe(scan.reasoning)
+      expect(result.current.adsbAircraft).toEqual({})
+      expect(result.current.adsbAircraftHistory).toEqual([])
+      expect(result.current.adsbRawLog).toEqual([])
+      expect(result.current.acarsMessages).toEqual([])
+      expect(result.current.aisMessages).toEqual([])
+    })
+
+    it('clears live memory when StrictMode replays socket setup without a disconnect callback', () => {
+      const timestamp = new Date().toISOString()
+      const scan = { center_freq_hz: 98000000, timestamp, reasoning: 'restored reasoning' }
+      const register = mockSocket.on.getMockImplementation()
+      let subscriptions = 0
+      io.mockImplementation(() => {
+        subscriptions += 1
+        return mockSocket
+      })
+      mockSocket.on.mockImplementation((event, callback) => {
+        register(event, callback)
+        // Seed the first effect's buffer, then deliver the replacement snapshot
+        // during setup replay. Cleanup disconnects without invoking a handler.
+        if (subscriptions === 1 && event === 'scan_result') {
+          callback({ ...scan, reasoning: 'old reasoning' })
+        }
+        if (subscriptions === 2 && event === 'catch_up_snapshot') {
+          callback({ scan_results: [scan] })
+        }
+        return mockSocket
+      })
+      const { result } = renderHook(() => useSocket(), {
+        wrapper: ({ children }) => createElement(StrictMode, null, children),
+      })
+      expect(subscriptions).toBe(2)
+      expect(result.current.scanResults).toEqual([scan])
+      expect(result.current.aiReasoning.reasoning).toBe(scan.reasoning)
+    })
+
+    it('fills a velocity-only live aircraft from snapshot fields without refreshing position time', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const snapshotRecord = {
+        icao: 'ABCDEF', timestamp: new Date(now - 1000).toISOString(),
+        callsign: 'KNOWN', latitude: -34.5, longitude: 138.6, altitude_ft: 30000,
+        bearing_deg: 45, range_nm: 10, delta_r_deg_per_sec: 0.5,
+        position_timestamp: new Date(now - 60000).toISOString(),
+      }
+      const live = {
+        icao: 'ABCDEF', timestamp: new Date(now - 5000).toISOString(),
+        callsign: null, latitude: null, longitude: null, altitude_ft: null,
+        bearing_deg: null, range_nm: null, delta_r_deg_per_sec: null,
+        groundspeed: 450, track: 90, vertical_rate: 0,
+      }
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['adsb_aircraft'][0](live)
+        eventHandlers['adsb_aircraft'][0]({ ...live, icao: 'NEWICAO' })
+      })
+      act(() => eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [snapshotRecord] }))
+      const aircraft = result.current.adsbAircraft.ABCDEF
+      expect(aircraft).toEqual({
+        ...live, callsign: 'KNOWN', latitude: -34.5, longitude: 138.6, altitude_ft: 30000,
+        bearing_deg: 45, range_nm: 10, delta_r_deg_per_sec: 0.5,
+        positionTimestamp: snapshotRecord.position_timestamp, receivedAt: now,
+      })
+      expect(aircraft).not.toHaveProperty('position_timestamp')
+      expect(result.current.adsbAircraft.NEWICAO).toBeDefined()
+      expect(result.current.adsbAircraft.NEWICAO).not.toHaveProperty('positionTimestamp')
+      expect(result.current.adsbAircraftHistory.map((record) => record.icao))
+        .toEqual(['NEWICAO', 'ABCDEF'])
+      expect(result.current.adsbAircraftHistory[1]).toEqual(aircraft)
+    })
+
+    it('restores an aircraft already received live without duplicating its history', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const record = { icao: 'ABCDEF', timestamp: new Date(now).toISOString(), callsign: 'KNOWN' }
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['adsb_aircraft'][0](record)
+        eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [record] })
+      })
+      expect(Object.keys(result.current.adsbAircraft)).toEqual(['ABCDEF'])
+      expect(result.current.adsbAircraftHistory).toEqual([{ ...record, receivedAt: now }])
+    })
+
+    it('keeps the actual live position time when a later live frame carries only velocity', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const fix = {
+        icao: 'ABCDEF', timestamp: '2026-12-09T00:09:59.123100Z', bearing_deg: 55, range_nm: 7,
+      }
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['adsb_aircraft'][0](fix)
+        eventHandlers['adsb_aircraft'][0]({
+          icao: fix.icao, timestamp: '2026-12-09T00:09:59.123900Z', groundspeed: 450,
+        })
+        eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [{
+          icao: fix.icao, timestamp: fix.timestamp, bearing_deg: 45, range_nm: 10,
+          position_timestamp: '2026-12-09T00:09:00Z', callsign: 'KNOWN',
+        }] })
+      })
+      expect(result.current.adsbAircraft.ABCDEF).toMatchObject({
+        bearing_deg: 55, range_nm: 7, positionTimestamp: fix.timestamp,
+        callsign: 'KNOWN', groundspeed: 450, receivedAt: now,
+      })
+    })
+
+    it('replaces aircraft from the previous connection even if their browser arrival was later', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date(now - 1000).toISOString()
+      act(() => {
+        eventHandlers['connect'][0]()
+        eventHandlers['adsb_aircraft'][0]({
+          icao: 'ABCDEF', callsign: 'OLD CONNECTION', timestamp: new Date(now - 5000).toISOString(),
+        })
+        eventHandlers['adsb_aircraft'][0]({ icao: 'ABSENT', timestamp })
+        eventHandlers['disconnect'][0]()
+        eventHandlers['connect'][0]()
+        eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [{ icao: 'ABCDEF', callsign: 'SNAPSHOT', timestamp }] })
+      })
+      expect(result.current.adsbAircraft).toEqual({
+        ABCDEF: { icao: 'ABCDEF', callsign: 'SNAPSHOT', timestamp, receivedAt: now - 1000 },
+      })
+      expect(result.current.adsbAircraftHistory).toEqual([result.current.adsbAircraft.ABCDEF])
+    })
+
+    it('uses the live reasoning mapper and the newest result matching focus at snapshot arrival', () => {
+      const { result } = renderHook(() => useSocket())
+      const matching = {
+        center_freq_hz: 1090030000, signal_type: 'adsb', confidence: 'high',
+        confidence_score: 0, novel: false, source: 'decode', bandwidth_hz: 0,
+        reasoning: 'matching', timestamp: '2026-12-09T00:00:01Z', snr_margin_db: 0,
+      }
+      act(() => {
+        result.current.focusFrequency(1090000000)
+        eventHandlers['scan_result'][0](matching)
+      })
+      const liveReasoning = result.current.aiReasoning
+      // After reconnect, the snapshot must use the shared mapper afresh.
+      act(() => {
+        eventHandlers['disconnect'][0]()
+        eventHandlers['connect'][0]()
+      })
+      act(() => eventHandlers['catch_up_snapshot'][0]({
+        scan_results: [
+          { ...matching, timestamp: '2026-12-09T00:00:00Z', reasoning: 'older' },
+          matching,
+          { center_freq_hz: 98000000, timestamp: '2026-12-09T00:00:02Z' },
+        ],
+      }))
+      expect(result.current.aiReasoning).toEqual(liveReasoning)
+      expect(result.current.aiReasoning.confidence_score).toBe(0)
+      const restored = result.current.aiReasoning
+      act(() => eventHandlers['catch_up_snapshot'][0]({
+        scan_results: [{ center_freq_hz: 98000000, reasoning: 'other band', timestamp: '2026-12-09T00:00:03Z' }],
+      }))
+      expect(result.current.aiReasoning).toBe(restored)
+    })
+
+    it('restores position time directly and prunes aircraft by their recorded frame time', () => {
+      vi.useFakeTimers()
+      const now = Date.parse('2026-12-09T00:10:00Z')
+      vi.setSystemTime(now)
+      const { result } = renderHook(() => useSocket())
+      const fresh = {
+        icao: 'FRESH', timestamp: new Date(now - 1000).toISOString(),
+        bearing_deg: 45, range_nm: 10, delta_r_deg_per_sec: 0.5,
+        position_timestamp: new Date(now - 60000).toISOString(),
+      }
+      const stale = {
+        icao: 'STALE', timestamp: new Date(now - ADSB_AIRCRAFT_CUTOFF_MS - 1).toISOString(),
+      }
+      const noPositionTime = {
+        icao: 'NOFIX', timestamp: new Date(now).toISOString(), bearing_deg: 45, range_nm: 10,
+      }
+      act(() => eventHandlers['catch_up_snapshot'][0]({
+        adsb_aircraft: [stale, fresh, noPositionTime],
+      }))
+      expect(result.current.adsbAircraft.FRESH).toEqual({
+        icao: fresh.icao, timestamp: fresh.timestamp, bearing_deg: 45, range_nm: 10,
+        delta_r_deg_per_sec: 0.5, positionTimestamp: fresh.position_timestamp, receivedAt: now - 1000,
+      })
+      expect(result.current.adsbAircraft.FRESH).not.toHaveProperty('position_timestamp')
+      expect(result.current.adsbAircraft.NOFIX).not.toHaveProperty('positionTimestamp')
+      expect(result.current.adsbAircraft.STALE).toBeUndefined()
+      expect(result.current.adsbAircraftHistory.map((record) => record.icao))
+        .toEqual(['NOFIX', 'FRESH', 'STALE'])
+      expect(result.current.adsbAircraftHistory[2].receivedAt).toBe(Date.parse(stale.timestamp))
+      expect(fresh).not.toHaveProperty('receivedAt')
+      expect(fresh).toHaveProperty('position_timestamp')
+    })
+
+    it.each(['', 'invalid'])(
+      'falls back to arrival time for an unparseable string aircraft timestamp (%j)', (timestamp) => {
+        vi.useFakeTimers()
+        const now = Date.parse('2026-12-09T00:10:00Z')
+        vi.setSystemTime(now)
+        const { result } = renderHook(() => useSocket())
+        act(() => eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [{ icao: 'FALLBACK', timestamp }] }))
+        expect(result.current.adsbAircraft.FALLBACK.receivedAt).toBe(now)
+      },
+    )
+
+    it.each([undefined, null, 42, true, [], { toString: null, valueOf: null }])(
+      'drops records with non-string timestamps from every snapshot list (%j)', (timestamp) => {
+        const { result } = renderHook(() => useSocket())
+        act(() => eventHandlers['catch_up_snapshot'][0]({
+          scan_results: [{ center_freq_hz: 98000000, timestamp }],
+          acars_messages: [{ registration: 'VH-ABC', raw: 'ACARS', timestamp }],
+          ais_messages: [{ mmsi: '123456789', raw: '!AIVDM', timestamp }],
+          adsb_aircraft: [{ icao: 'ABCDEF', timestamp }],
+          adsb_raw: [{ icao: 'ABCDEF', raw_hex: '8DABCDEF', timestamp }],
+        }))
+        for (const key of ['scanResults', 'acarsMessages', 'aisMessages', 'acarsRawLog',
+          'aisRawLog', 'adsbAircraftHistory', 'adsbRawLog']) {
+          expect(result.current[key]).toEqual([])
+        }
+        expect(result.current.adsbAircraft).toEqual({})
+      },
+    )
+
+    it.each([undefined, null, '98000000', true, NaN, Infinity, -Infinity])(
+      'drops scan results without finite numeric frequencies (%j)', (center_freq_hz) => {
+        const { result } = renderHook(() => useSocket())
+        act(() => eventHandlers['catch_up_snapshot'][0]({
+          scan_results: [{ center_freq_hz, timestamp: '2026-12-09T00:00:00Z' }],
+        }))
+        expect(result.current.scanResults).toEqual([])
+      },
+    )
+
+    it.each([undefined, null, '', 42, [], {}])(
+      'drops aircraft and raw frames without string ICAOs (%j)', (icao) => {
+        const { result } = renderHook(() => useSocket())
+        const timestamp = new Date().toISOString()
+        act(() => eventHandlers['catch_up_snapshot'][0]({
+          adsb_aircraft: [{ icao, timestamp }],
+          adsb_raw: [{ icao, raw_hex: '8DABCDEF', timestamp }],
+        }))
+        expect(result.current.adsbAircraft).toEqual({})
+        expect(result.current.adsbAircraftHistory).toEqual([])
+        expect(result.current.adsbRawLog).toEqual([])
+      },
+    )
+
+    it.each([
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { signal_type: {} }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { signal_type: 123 }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { confidence_score: '0.9' }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { confidence: true }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { novel: 'false' }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { source: 123 }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { is_burst: 1 }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { reasoning: [] }],
+      ['scan_results', 'scanResults', { center_freq_hz: 98000000 }, { snr_db: NaN }],
+      ['acars_messages', 'acarsMessages', { raw: 'ACARS' }, { text: {} }],
+      ['acars_messages', 'acarsMessages', { raw: 'ACARS' }, { registration: [] }],
+      ['acars_messages', 'acarsMessages', { raw: 'ACARS' }, { freq_hz: Infinity }],
+      ['acars_messages', 'acarsMessages', { raw: 'ACARS' }, { crc_ok: 'false' }],
+      ['acars_messages', 'acarsMessages', { raw: 'ACARS' }, { freq_hz: '129125000' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { vessel_name: {} }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { speed: -Infinity }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { mmsi: 123456789 }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { vessel_name: false }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lat: true }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lat: 'abc' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lon: 'abc' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { speed: 'abc' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { course: 'abc' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lat: '' }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lat: NaN }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { lon: Infinity }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { speed: NaN }],
+      ['ais_messages', 'aisMessages', { raw: '!AIVDM' }, { course: -Infinity }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { callsign: {} }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { altitude_ft: [] }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { position_timestamp: {} }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { altitude_ft: '30000' }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { delta_r_deg_per_sec: '0.5' }],
+      ['adsb_aircraft', 'adsbAircraftHistory', { icao: 'ABCDEF' }, { position_timestamp: 123 }],
+      ['adsb_raw', 'adsbRawLog', { icao: 'ABCDEF' }, { raw_hex: {} }],
+      ['adsb_raw', 'adsbRawLog', { icao: 'ABCDEF' }, { raw_hex: 123 }],
+      ['adsb_raw', 'adsbRawLog', { icao: 'ABCDEF' }, { raw_hex: null }],
+    ])('drops %s records with wrong field types or non-finite numbers (%j, %j, %j)', (snapshotKey, stateKey, fields, invalid) => {
+      const { result } = renderHook(() => useSocket())
+      act(() => eventHandlers['catch_up_snapshot'][0]({
+        [snapshotKey]: [{ ...fields, ...invalid, timestamp: new Date().toISOString() }],
+      }))
+      expect(result.current[stateKey]).toEqual([])
+      expect(result.current.acarsRawLog).toEqual([])
+      expect(result.current.aisRawLog).toEqual([])
+      expect(result.current.adsbAircraft).toEqual({})
+      expect(result.current.aiReasoning.signal_type).toBeNull()
+    })
+
+    it('keeps decode scan results with null fingerprint fields and AIS placeholders', () => {
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date().toISOString()
+      const scan = {
+        timestamp, center_freq_hz: 1090000000, signal_type: 'adsb',
+        confidence: 'high', confidence_score: 1, novel: false,
+        au_legal_status: 'legal_rx', reasoning: 'Confirmed ADS-B decode', source: 'decode',
+        peak_power_db: null, peak_bin_power_db: null, snr_db: null,
+        bandwidth_hz: null, spectral_flatness: null, chroma_distance: null,
+        signal_threshold_db: null, snr_margin_db: null, burst_ratio_db: null,
+        expected_noise_ratio_db: null, burst_excess_db: null, is_burst: null,
+      }
+      const ais = {
+        timestamp, mmsi: '123456789', vessel_name: '---', lat: '---', lon: '---',
+        speed: '---', course: '---', channel: null, raw: null,
+      }
+      act(() => {
+        result.current.focusFrequency(1090000000)
+        eventHandlers['catch_up_snapshot'][0]({ scan_results: [scan], ais_messages: [ais] })
+      })
+      expect(result.current.scanResults).toEqual([scan])
+      expect(result.current.aiReasoning).toMatchObject({
+        signal_type: 'adsb', source: 'decode', confidence_score: 1,
+        peak_power_db: null, snr_db: null, bandwidth_hz: null,
+      })
+      expect(result.current.aisMessages).toEqual([ais])
+      expect(result.current.aisRawLog).toEqual([])
+    })
+
+    it('keeps AIS position and motion fields that are finite numbers or exactly ---', () => {
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date().toISOString()
+      const numeric = {
+        timestamp, mmsi: '123456789', vessel_name: 'SPIRIT', lat: -35.5, lon: 138.25,
+        speed: 0, course: 359.9, channel: 'A', raw: null,
+      }
+      const mixed = {
+        timestamp, mmsi: '987654321', vessel_name: '---', lat: '---', lon: 138.5,
+        speed: '---', course: 12.5, channel: 'B', raw: null,
+      }
+      act(() => {
+        eventHandlers['catch_up_snapshot'][0]({ ais_messages: [numeric, mixed] })
+      })
+      expect(result.current.aisMessages).toHaveLength(2)
+      expect(result.current.aisMessages).toEqual(expect.arrayContaining([numeric, mixed]))
+    })
+
+    it('keeps allowed null scan, ACARS and aircraft fields', () => {
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date().toISOString()
+      const scan = {
+        center_freq_hz: 98000000, timestamp, signal_type: null, confidence: null,
+        confidence_score: null, au_legal_status: null, reasoning: null,
+        source: null, novel: null,
+      }
+      const acars = {
+        timestamp, freq_hz: 129125000, crc_ok: false, registration: null,
+        label: null, block_id: null, text: null, raw: null,
+      }
+      const aircraft = {
+        icao: 'ABCDEF', timestamp, callsign: null, squawk: null, raw_hex: null,
+        altitude_ft: null, latitude: null, longitude: null, groundspeed: null,
+        track: null, vertical_rate: null, bearing_deg: null, range_nm: null,
+        delta_r_deg_per_sec: null, position_timestamp: null,
+      }
+      act(() => eventHandlers['catch_up_snapshot'][0]({
+        scan_results: [scan], acars_messages: [acars], adsb_aircraft: [aircraft],
+      }))
+      expect(result.current.scanResults).toEqual([scan])
+      expect(result.current.acarsMessages).toEqual([acars])
+      expect(result.current.acarsRawLog).toEqual([])
+      const { position_timestamp: positionTimestamp, ...fields } = aircraft
+      expect(result.current.adsbAircraft.ABCDEF).toEqual({
+        ...fields, positionTimestamp, receivedAt: Date.parse(timestamp),
+      })
+      expect(result.current.adsbAircraftHistory).toEqual([result.current.adsbAircraft.ABCDEF])
+    })
+
+    it('drops unknown aircraft fields while preserving the emitted bearing rate', () => {
+      const { result } = renderHook(() => useSocket())
+      const timestamp = new Date().toISOString()
+      const aircraft = {
+        icao: 'ABCDEF', timestamp, bearing_deg: 45, range_nm: 10,
+        delta_r_deg_per_sec: 0.5, position_timestamp: timestamp,
+      }
+      act(() => eventHandlers['catch_up_snapshot'][0]({ adsb_aircraft: [{
+        ...aircraft, unexpected: { nested: true }, receivedAt: 0, positionTimestamp: 'invalid',
+        // This RANGE rate is not the backend's BEARING rate in degrees/s.
+        deltaRNmPerSec: 99,
+      }] }))
+      const { position_timestamp: positionTimestamp, ...fields } = aircraft
+      expect(result.current.adsbAircraft.ABCDEF).toEqual({
+        ...fields, positionTimestamp, receivedAt: Date.parse(timestamp),
+      })
+      expect(result.current.adsbAircraftHistory).toEqual([result.current.adsbAircraft.ABCDEF])
+    })
+
+    it.each([undefined, null, [], 'invalid', 42, true, new Date(0)])(
+      'ignores malformed snapshot payloads and individual fields (%j)', (invalid) => {
+        const { result } = renderHook(() => useSocket())
+        const handler = eventHandlers['catch_up_snapshot'][0]
+        const timestamp = new Date().toISOString()
+        act(() => handler({
+          scan_results: [{ center_freq_hz: 98000000, timestamp }],
+          acars_messages: [{ raw: 'acars', timestamp }], ais_messages: [{ raw: 'ais', timestamp }],
+          adsb_aircraft: [{ icao: 'KNOWN', timestamp }],
+          adsb_raw: [{ icao: 'KNOWN', raw_hex: '1234', timestamp }], trigger_armed: { adsb: true },
+        }))
+        const before = result.current
+        expect(() => act(() => handler(invalid))).not.toThrow()
+        expect(() => act(() => handler({
+          scan_results: invalid, acars_messages: invalid, ais_messages: invalid,
+          adsb_aircraft: invalid, adsb_raw: invalid, trigger_armed: invalid,
+        }))).not.toThrow()
+        // Arrays restore lists; all other malformed fields are ignored.
+        if (!Array.isArray(invalid)) {
+          for (const key of ['scanResults', 'acarsMessages', 'aisMessages', 'acarsRawLog',
+            'aisRawLog', 'adsbAircraft', 'adsbAircraftHistory', 'adsbRawLog', 'triggerArmed']) {
+            expect(result.current[key]).toBe(before[key])
+          }
+        }
+        expect(result.current.triggerArmed).toBe(before.triggerArmed)
+      },
+    )
+
+    it('drops unsafe scan frequencies and invalid array entries before storing them', () => {
+      const { result } = renderHook(() => useSocket())
+      const timestamp = '2026-12-09T00:00:00Z'
+      expect(() => act(() => eventHandlers['catch_up_snapshot'][0]({
+        // A plain object is insufficient: this field throws during numeric coercion.
+        scan_results: [null, 42, { timestamp, center_freq_hz: { valueOf: null, toString: null } }],
+        acars_messages: [null, {}, { timestamp, raw: '' }],
+        ais_messages: ['bad', {}, { timestamp, raw: null }],
+        adsb_aircraft: [null, {}, { timestamp, icao: [] }],
+        adsb_raw: [null, {}, { timestamp, icao: 'VALID', raw_hex: '' }],
+      }))).not.toThrow()
+      expect(result.current.scanResults).toEqual([])
+      expect(result.current.aiReasoning.freq_hz).toBeNull()
+      expect(result.current.acarsMessages).toEqual([{ timestamp, raw: '' }])
+      expect(result.current.aisMessages).toEqual([{ timestamp, raw: null }])
+      expect(result.current.acarsRawLog).toEqual([])
+      expect(result.current.aisRawLog).toEqual([])
+      expect(result.current.adsbAircraft).toEqual({})
+      expect(result.current.adsbRawLog).toEqual([])
+    })
   })
 
   it('system_stats event exposes device and unsupportedBands on the hook return', () => {

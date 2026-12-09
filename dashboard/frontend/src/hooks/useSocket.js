@@ -23,6 +23,159 @@ function pruneAdsbAircraft(aircraft, now) {
   return retained.length === entries.length ? aircraft : Object.fromEntries(retained)
 }
 
+/** Map live and restored scan results to the same AI reasoning fields. */
+function mapAiReasoning(data) {
+  // TODO(tech-debt TD-45-5): The reasoning panel omits burst fields;
+  // SignalHistoryLog reads is_burst directly from scanResults.
+  return {
+    freq_hz: data.center_freq_hz,
+    signal_type: data.signal_type || null,
+    confidence: data.confidence || null,
+    confidence_score: data.confidence_score ?? null, // Zero is valid.
+    au_legal_status: data.au_legal_status || null,
+    reasoning: data.reasoning || null,
+    timestamp: data.timestamp || null,
+    source: data.source ?? null,
+    peak_power_db: data.peak_power_db ?? null,
+    peak_bin_power_db: data.peak_bin_power_db ?? null,
+    snr_db: data.snr_db ?? null,
+    bandwidth_hz: data.bandwidth_hz ?? null,
+    spectral_flatness: data.spectral_flatness ?? null,
+    chroma_distance: data.chroma_distance ?? null,
+    signal_threshold_db: data.signal_threshold_db ?? null,
+    snr_margin_db: data.snr_margin_db ?? null,
+    novel: data.novel ?? null,
+  }
+}
+
+/** Build the same raw-log entry for a live message or a restored message. */
+function rawLogEntry(data, kind) {
+  if (kind === 'adsb') {
+    if (!data.raw_hex) return null
+    return { icao: data.icao, raw_hex: data.raw_hex, timestamp: data.timestamp }
+  }
+  if (!data.raw) return null
+  const identity = kind === 'acars' ? 'registration' : 'mmsi'
+  return { [identity]: data[identity] || '---', raw: data.raw, timestamp: data.timestamp }
+}
+
+// Placeholder dashboard/emitters.py sends for a missing AIS position or motion value.
+const AIS_MISSING = '---'
+
+// Accepted wire types from the scan broadcast and decoded-message emitters.
+// 'missing' accepts only the exact string AIS_MISSING, never any other string,
+// so AIS lat/lon/speed/course are a finite number or '---'.
+const SNAPSHOT_FIELD_TYPES = {
+  scan: {
+    timestamp: ['string'], center_freq_hz: ['number'],
+    signal_type: ['string', 'null'], confidence: ['string', 'null'],
+    au_legal_status: ['string', 'null'], reasoning: ['string', 'null'],
+    confidence_score: ['number', 'null'], novel: ['boolean', 'null'],
+    source: ['string', 'null'], peak_power_db: ['number', 'null'],
+    peak_bin_power_db: ['number', 'null'], snr_db: ['number', 'null'],
+    bandwidth_hz: ['number', 'null'], spectral_flatness: ['number', 'null'],
+    chroma_distance: ['number', 'null'], signal_threshold_db: ['number', 'null'],
+    snr_margin_db: ['number', 'null'], burst_ratio_db: ['number', 'null'],
+    expected_noise_ratio_db: ['number', 'null'], burst_excess_db: ['number', 'null'],
+    is_burst: ['boolean', 'null'],
+  },
+  acars: {
+    timestamp: ['string'], freq_hz: ['number'], crc_ok: ['boolean'],
+    registration: ['string', 'null'], label: ['string', 'null'],
+    block_id: ['string', 'null'], text: ['string', 'null'], raw: ['string', 'null'],
+  },
+  ais: {
+    timestamp: ['string'], mmsi: ['string'], vessel_name: ['string'],
+    lat: ['number', 'missing'], lon: ['number', 'missing'],
+    speed: ['number', 'missing'], course: ['number', 'missing'],
+    channel: ['string', 'null'], raw: ['string', 'null'],
+  },
+  adsb: {
+    icao: ['string'], timestamp: ['string'], callsign: ['string', 'null'],
+    squawk: ['string', 'null'], raw_hex: ['string', 'null'],
+    altitude_ft: ['number', 'null'], latitude: ['number', 'null'],
+    longitude: ['number', 'null'], groundspeed: ['number', 'null'],
+    track: ['number', 'null'], vertical_rate: ['number', 'null'],
+    bearing_deg: ['number', 'null'], range_nm: ['number', 'null'],
+    // BEARING rate in degrees/s, never the frontend RANGE rate deltaRNmPerSec.
+    delta_r_deg_per_sec: ['number', 'null'],
+    position_timestamp: ['string', 'null'],
+  },
+  adsbRaw: {
+    icao: ['string'], timestamp: ['string'], raw_hex: ['string'],
+  },
+}
+
+/** Validate required identities and each known field's wire type and finite numbers.
+ * Fields typed 'missing' (AIS lat, lon, speed, course) accept only the exact
+ * string '---'; any other string, NaN or Infinity drops the record.
+ * Unknown keys are ignored here and removed from the restored copy before keying.
+ */
+function isSnapshotRecord(record, kind) {
+  if (!isPlainObject(record) || typeof record.timestamp !== 'string') return false
+  // Optional fields may be absent; present fields must match their emitter type.
+  const fields = SNAPSHOT_FIELD_TYPES[kind]
+  if (!Object.entries(record).every(([key, value]) => {
+    if (!Object.hasOwn(fields, key)) return true
+    if (value === AIS_MISSING && fields[key].includes('missing')) return true
+    const type = value === null ? 'null' : typeof value
+    return fields[key].includes(type) && (type !== 'number' || Number.isFinite(value))
+  })) return false
+  if (kind === 'scan') return Number.isFinite(record.center_freq_hz)
+  if (kind === 'adsb' || kind === 'adsbRaw') {
+    return typeof record.icao === 'string' && record.icao.length > 0
+      && (kind !== 'adsbRaw' || typeof record.raw_hex === 'string')
+  }
+  return true
+}
+
+/** Copy only known wire fields, dropping extra keys before storage or keying. */
+function cleanSnapshotRecord(record, kind) {
+  return Object.fromEntries(Object.entries(record)
+    .filter(([key]) => Object.hasOwn(SNAPSHOT_FIELD_TYPES[kind], key)))
+}
+
+/** Identify identical payloads using exact timestamp strings and scalar fields. */
+function snapshotRecordKey(record) {
+  return JSON.stringify(Object.keys(record).sort().map((key) => [key, record[key]]))
+}
+
+/** Prepend current-connection live entries, deduplicate, then cap restored history.
+ * Both lists are newest first. Overlapping events keep their snapshot order.
+ * Aircraft history supplies merged live records and snapshot-only ICAOs.
+ */
+function mergeSnapshotList(live, snapshot, cap, keyForRecord = snapshotRecordKey) {
+  const snapshotKeys = new Set(snapshot.map(keyForRecord))
+  const pending = live.filter((record) => !snapshotKeys.has(keyForRecord(record)))
+  const seen = new Set()
+  return [...pending, ...snapshot].filter((record) => {
+    const key = keyForRecord(record)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, cap)
+}
+
+/** Create empty live buffers for effect setup, disconnect or an applied snapshot. */
+function emptyCatchUpLive() {
+  return {
+    scanResults: [], acarsMessages: [], acarsRawLog: [], aisMessages: [], aisRawLog: [],
+    adsbAircraft: {}, adsbAircraftHistory: [], adsbRawLog: [],
+  }
+}
+
+/** Overlay non-null live aircraft fields while assigning position time directly. */
+function overlayLiveAircraft(snapshot, live) {
+  const merged = { ...snapshot }
+  for (const [key, value] of Object.entries(live)) {
+    if (key === 'positionTimestamp' || key === 'receivedAt') continue
+    if ((value !== null && value !== undefined) || !Object.hasOwn(merged, key)) merged[key] = value
+  }
+  merged.receivedAt = live.receivedAt
+  if (Object.hasOwn(live, 'positionTimestamp')) merged.positionTimestamp = live.positionTimestamp
+  return merged
+}
+
 /** Initial state for the AI reasoning slot. Every field is null at startup
  *  and is populated from `scan_result` events by the LLM pipeline or the
  *  decoder-driven path (Phase 32). The new ``source`` field indicates which
@@ -55,6 +208,13 @@ const INITIAL_AI_REASONING = {
 
 /**
  * Subscribe to the Mimir SocketIO event stream once per mount.
+ * Restore validated catch_up_snapshot history, prepending live events received
+ * for this connection and deduplicating by exact payload/timestamp strings.
+ * Drop unknown snapshot keys before storing or keying validated records.
+ * Clear pending live history on effect setup, disconnect and after each snapshot.
+ * Snapshots and current-connection live events may arrive before connect fires.
+ * Restore partial aircraft over snapshot fields with position times assigned
+ * directly; timestamp parsing only supplies restored aircraft receivedAt.
  * Prune stale live aircraft on messages and a timer, retaining aircraft history.
  * Adopt the scanner's active frequency locally when stats report that the
  * focused band is unsupported, without emitting another retune request.
@@ -84,58 +244,113 @@ export function useSocket({ skipInitialRetune = false } = {}) {
   const [adsbRawLog, setAdsbRawLog] = useState([])
   // acarsRawLog — ring buffer (max 50 entries) of ACARS raw decode text.
   // Each entry: { registration, raw, timestamp }. Populated from the
-  // acars_message event's "raw" field. Rendered by AcarsMessagePanel's
-  // RAW DECODE section. Wraps via slice(0, 50).
+  // acars_message event's "raw" field or catch-up. Rendered in
+  // AcarsMessagePanel's RAW DECODE section. Wraps via slice(0, 50).
   const [acarsRawLog, setAcarsRawLog] = useState([])
   // aisRawLog — ring buffer (max 50 entries) of AIS raw NMEA sentences.
   // Each entry: { mmsi, raw, timestamp }. Populated from the ais_message
-  // event's "raw" field. Rendered by AisVesselPanel's RAW DECODE section.
-  // Wraps via slice(0, 50).
+  // event's "raw" field or catch-up. Rendered in AisVesselPanel's
+  // RAW DECODE section. Wraps via slice(0, 50).
   const [aisRawLog, setAisRawLog] = useState([])
   const socketRef = useRef(null)
   const psdMapRef = useRef({})
   const focusedFreqRef = useRef(98000000)
+  const catchUpLiveRef = useRef(emptyCatchUpLive())
 
   useEffect(() => {
+    // A new socket starts fresh even when cleanup removed the disconnect handler.
+    catchUpLiveRef.current = emptyCatchUpLive()
     const socket = io(SOCKET_URL)
     socketRef.current = socket
 
     socket.on('connect', () => {
+      // Buffered snapshots and live events may already have arrived for this socket.
       setIsConnected(true)
       if (!skipInitialRetune && focusedFreqRef.current !== null) {
         socket.emit('set_focus_frequency', { freq_hz: focusedFreqRef.current })
       }
     })
-    socket.on('disconnect', () => setIsConnected(false))
+    socket.on('disconnect', () => {
+      catchUpLiveRef.current = emptyCatchUpLive()
+      setIsConnected(false)
+    })
+
+    socket.on('catch_up_snapshot', (data) => {
+      if (!isPlainObject(data)) return
+      // Buffer order is oldest first. Only this connection's pending live
+      // entries join the snapshot, regardless of connect timing or clocks.
+      const live = catchUpLiveRef.current
+      if (Array.isArray(data.scan_results)) {
+        const results = data.scan_results.filter((record) => isSnapshotRecord(record, 'scan'))
+          .map((record) => cleanSnapshotRecord(record, 'scan')).reverse()
+        setScanResults(mergeSnapshotList(live.scanResults, results, 200))
+        const focused = focusedFreqRef.current
+        const matching = results.find((record) => freqMatches(record.center_freq_hz, focused))
+        const matchingLive = live.scanResults.some((record) => freqMatches(record.center_freq_hz, focused))
+        if (matching && !matchingLive) setAiReasoning(mapAiReasoning(matching))
+      }
+      if (Array.isArray(data.acars_messages)) {
+        const messages = data.acars_messages.filter((record) => isSnapshotRecord(record, 'acars'))
+          .map((record) => cleanSnapshotRecord(record, 'acars')).reverse()
+        const raw = messages.map((record) => rawLogEntry(record, 'acars')).filter(Boolean)
+        setAcarsMessages(mergeSnapshotList(live.acarsMessages, messages, 20))
+        setAcarsRawLog(mergeSnapshotList(live.acarsRawLog, raw, 50))
+      }
+      if (Array.isArray(data.ais_messages)) {
+        const messages = data.ais_messages.filter((record) => isSnapshotRecord(record, 'ais'))
+          .map((record) => cleanSnapshotRecord(record, 'ais')).reverse()
+        const raw = messages.map((record) => rawLogEntry(record, 'ais')).filter(Boolean)
+        setAisMessages(mergeSnapshotList(live.aisMessages, messages, 20))
+        setAisRawLog(mergeSnapshotList(live.aisRawLog, raw, 50))
+      }
+      if (Array.isArray(data.adsb_aircraft)) {
+        const now = Date.now()
+        const records = data.adsb_aircraft.filter((record) => isSnapshotRecord(record, 'adsb'))
+          .map((record) => cleanSnapshotRecord(record, 'adsb'))
+          .map((record) => {
+            // Restore position time directly: merged bearing/range fields
+            // do not mean the latest frame supplied a fresh position fix.
+            const restored = { ...record }
+            delete restored.position_timestamp
+            if (Object.hasOwn(record, 'position_timestamp')) {
+              restored.positionTimestamp = record.position_timestamp
+            }
+            const receivedAt = Date.parse(record.timestamp)
+            restored.receivedAt = Number.isFinite(receivedAt) ? receivedAt : now
+            return restored
+          })
+        const aircraft = Object.fromEntries(records.map((record) => [record.icao, record]))
+        const liveRecords = live.adsbAircraftHistory.map((record) => (
+          overlayLiveAircraft(aircraft[record.icao], record)
+        ))
+        for (const record of liveRecords) aircraft[record.icao] = record
+        setAdsbAircraft(pruneAdsbAircraft(aircraft, now))
+        setAdsbAircraftHistory(mergeSnapshotList(
+          liveRecords, records.slice().reverse()
+            .filter((record) => !Object.hasOwn(live.adsbAircraft, record.icao)),
+          50, (record) => record.icao,
+        ))
+      }
+      if (Array.isArray(data.adsb_raw)) {
+        const raw = data.adsb_raw.filter((record) => isSnapshotRecord(record, 'adsbRaw'))
+          .map((record) => cleanSnapshotRecord(record, 'adsbRaw')).reverse()
+          .map((record) => rawLogEntry(record, 'adsb')).filter(Boolean)
+        setAdsbRawLog(mergeSnapshotList(live.adsbRawLog, raw, 50))
+      }
+      if (isPlainObject(data.trigger_armed)) setTriggerArmed(data.trigger_armed)
+      catchUpLiveRef.current = emptyCatchUpLive()
+    })
 
     socket.on('scan_result', (data) => {
+      // Keep a separate bounded copy for the pending connection snapshot.
+      const live = catchUpLiveRef.current
+      live.scanResults = [{ ...data }, ...live.scanResults].slice(0, 200)
       setScanResults((prev) => {
         const next = [{ ...data }, ...prev]
         return next.slice(0, 200)
       })
       if (freqMatches(data.center_freq_hz, focusedFreqRef.current)) {
-        // TODO(tech-debt TD-45-5): Burst-detection fields are omitted from this
-        // mapper. Benign because the AI Reasoning panel does not render [PEAK] —
-        // SignalHistoryLog reads is_burst directly from scanResults instead.
-        setAiReasoning({
-          freq_hz: data.center_freq_hz,
-          signal_type: data.signal_type || null,
-          confidence: data.confidence || null,
-          confidence_score: data.confidence_score ?? null,   // ?? not || — 0 is a valid confidence score
-          au_legal_status: data.au_legal_status || null,
-          reasoning: data.reasoning || null,
-          timestamp: data.timestamp || null,
-          source: data.source ?? null,
-          peak_power_db: data.peak_power_db ?? null,
-          peak_bin_power_db: data.peak_bin_power_db ?? null,
-          snr_db: data.snr_db ?? null,
-          bandwidth_hz: data.bandwidth_hz ?? null,
-          spectral_flatness: data.spectral_flatness ?? null,
-          chroma_distance: data.chroma_distance ?? null,
-          signal_threshold_db: data.signal_threshold_db ?? null,
-          snr_margin_db: data.snr_margin_db ?? null,
-          novel: data.novel ?? null,
-        })
+        setAiReasoning(mapAiReasoning(data))
       }
     })
 
@@ -173,39 +388,50 @@ export function useSocket({ skipInitialRetune = false } = {}) {
     })
 
     socket.on('acars_message', (data) => {
+      // Track messages and raw entries independently, matching their state caps.
+      const live = catchUpLiveRef.current
+      live.acarsMessages = [data, ...live.acarsMessages].slice(0, 20)
+      const raw = rawLogEntry(data, 'acars')
+      if (raw) live.acarsRawLog = [raw, ...live.acarsRawLog].slice(0, 50)
       setAcarsMessages((prev) => {
         const next = [data, ...prev]
         return next.slice(0, 20)
       })
       setAcarsRawLog((prev) => {
-        if (!data.raw) return prev
-        const entry = {
-          registration: data.registration || '---',
-          raw: data.raw,
-          timestamp: data.timestamp,
-        }
+        const entry = rawLogEntry(data, 'acars')
+        if (!entry) return prev
         return [entry, ...prev].slice(0, 50)
       })
     })
 
     socket.on('ais_message', (data) => {
+      // Track messages and raw entries independently, matching their state caps.
+      const live = catchUpLiveRef.current
+      live.aisMessages = [data, ...live.aisMessages].slice(0, 20)
+      const raw = rawLogEntry(data, 'ais')
+      if (raw) live.aisRawLog = [raw, ...live.aisRawLog].slice(0, 50)
       setAisMessages((prev) => {
         const next = [data, ...prev]
         return next.slice(0, 20)
       })
       setAisRawLog((prev) => {
-        if (!data.raw) return prev
-        const entry = {
-          mmsi: data.mmsi || '---',
-          raw: data.raw,
-          timestamp: data.timestamp,
-        }
+        const entry = rawLogEntry(data, 'ais')
+        if (!entry) return prev
         return [entry, ...prev].slice(0, 50)
       })
     })
 
     socket.on('adsb_aircraft', (data) => {
       const now = Date.now()
+      // Merge only frames from this connection, so stale state cannot
+      // overwrite the snapshot. Position time follows actual live fixes.
+      const live = catchUpLiveRef.current
+      const merged = mergeAircraftRecord(live.adsbAircraft[data.icao] || null, data, now)
+      live.adsbAircraftHistory = [merged, ...live.adsbAircraftHistory
+        .filter((record) => record.icao !== data.icao)].slice(0, 50)
+      live.adsbAircraft = Object.fromEntries(live.adsbAircraftHistory.map((record) => [record.icao, record]))
+      const raw = rawLogEntry(data, 'adsb')
+      if (raw) live.adsbRawLog = [raw, ...live.adsbRawLog].slice(0, 50)
       setAdsbAircraft((prev) => {
         // BUG-06: merge field-by-field instead of wholesale replace.
         // Mode S typecodes carry disjoint field sets (callsign-only,
@@ -228,8 +454,8 @@ export function useSocket({ skipInitialRetune = false } = {}) {
         return [merged, ...filtered].slice(0, 50)
       })
       setAdsbRawLog((prev) => {
-        if (!data.raw_hex) return prev
-        const entry = { icao: data.icao, raw_hex: data.raw_hex, timestamp: data.timestamp }
+        const entry = rawLogEntry(data, 'adsb')
+        if (!entry) return prev
         return [entry, ...prev].slice(0, 50)
       })
     })
@@ -243,6 +469,7 @@ export function useSocket({ skipInitialRetune = false } = {}) {
       clearInterval(pruneTimer)
       socket.off('connect')
       socket.off('disconnect')
+      socket.off('catch_up_snapshot')
       socket.off('scan_result')
       socket.off('spectrum_update')
       socket.off('system_stats')
@@ -296,7 +523,7 @@ export function useSocket({ skipInitialRetune = false } = {}) {
   const unsupportedBands = systemStats?.unsupported_bands ?? {}
 
   // triggerArmed is the server-confirmed global snapshot, null while unknown.
-  // setCaptureTrigger requests a change; only stats or an acknowledgement update it.
+  // setCaptureTrigger requests a change; catch-up, stats or acknowledgements update it.
   return {
     scanResults,
     spectrumUpdates,

@@ -21,6 +21,7 @@ from modules.ais.message import AisMessage
 def emit_acars_message(msg: AcarsMessage) -> None:
     """Broadcast a decoded ACARS message to all connected browsers.
 
+    The payload is recorded to the catch-up buffer before emission.
     Emits the ``acars_message`` SocketIO event with the decoded ACARS
     fields and a ``raw`` field containing the decoded ASCII message text
     (same as ``text``). The frontend ``useSocket`` hook extracts ``raw``
@@ -37,7 +38,7 @@ def emit_acars_message(msg: AcarsMessage) -> None:
         crc_ok     — whether the CRC-16 check passed
         raw        — raw decoded text shown in RAW DECODE panel
     """
-    _server.socketio.emit("acars_message", {
+    payload = {
         "timestamp": msg.timestamp.isoformat(),
         "freq_hz": msg.freq_hz,
         "registration": msg.registration.strip(),
@@ -46,12 +47,15 @@ def emit_acars_message(msg: AcarsMessage) -> None:
         "text": msg.text,
         "crc_ok": msg.crc_ok,
         "raw": msg.text,
-    })
+    }
+    _server._catch_up.record_acars(payload)
+    _server.socketio.emit("acars_message", payload)
 
 
 def emit_ais_message(msg: AisMessage) -> None:
     """Broadcast a decoded AIS message to all connected browsers.
 
+    The payload is recorded to the catch-up buffer before emission.
     Emits the ``ais_message`` SocketIO event with the decoded AIS vessel
     fields and a ``raw`` field containing the original NMEA-0183 sentence
     text (e.g. ``!AIVDM,...``). The frontend ``useSocket`` hook extracts
@@ -69,7 +73,7 @@ def emit_ais_message(msg: AisMessage) -> None:
         channel      — AIS channel (A or B)
         raw          — NMEA-0183 sentence shown in RAW DECODE panel
     """
-    _server.socketio.emit("ais_message", {
+    payload = {
         "timestamp": msg.timestamp.isoformat() if hasattr(msg.timestamp, "isoformat") else msg.timestamp,
         "mmsi": msg.mmsi,
         "vessel_name": msg.vessel_name or "---",
@@ -79,12 +83,15 @@ def emit_ais_message(msg: AisMessage) -> None:
         "course": msg.course if msg.course is not None else "---",
         "channel": msg.channel,
         "raw": msg.raw_nmea,
-    })
+    }
+    _server._catch_up.record_ais(payload)
+    _server.socketio.emit("ais_message", payload)
 
 
 def emit_adsb_aircraft(msg: AdsbMessage) -> None:
     """Broadcast a decoded ADS-B aircraft message via SocketIO.
 
+    The payload is recorded to the catch-up buffer before emission.
     Payload includes all decoded fields plus the raw hex Mode S frame
     for diagnostic display in the ADS-B panel. The raw_hex field
     carries the original DF17/DF18 frame as a hex string, enabling
@@ -93,7 +100,7 @@ def emit_adsb_aircraft(msg: AdsbMessage) -> None:
     the receiver, computed by the backend BearingTracker) feeds the
     Phase 49 radar scope panel.
     """
-    _server.socketio.emit("adsb_aircraft", {
+    payload = {
         "icao": msg.icao,
         "callsign": msg.callsign,
         "altitude_ft": msg.altitude_ft,
@@ -108,12 +115,15 @@ def emit_adsb_aircraft(msg: AdsbMessage) -> None:
         "range_nm": getattr(msg, "range_nm", None),
         "timestamp": msg.timestamp.isoformat(),
         "raw_hex": msg.raw_hex,
-    })
+    }
+    _server._catch_up.record_adsb(payload)
+    _server.socketio.emit("adsb_aircraft", payload)
 
 
 def emit_adsb_scan_result(msg: AdsbMessage) -> None:
     """Emit a scan_result event for a confirmed ADS-B decode.
 
+    The payload is recorded to the catch-up buffer after the focus filter.
     Called by AdsbSubscriber whenever AdsbDecoder successfully decodes a frame
     (CRC valid, DF17/DF18, valid ICAO). Bypasses the LLM pipeline — a confirmed
     decode is ground truth, confidence = 1.0.
@@ -172,7 +182,7 @@ def emit_adsb_scan_result(msg: AdsbMessage) -> None:
         f'altitude {alt_str}, speed {speed_str}, track {track_str}, squawk {squawk_str}'
     )
 
-    _server.socketio.emit('scan_result', {
+    payload = {
         'timestamp': msg.timestamp.isoformat(),
         'center_freq_hz': AU_ADSB_FREQUENCY_HZ,
         'signal_type': 'adsb',
@@ -202,4 +212,6 @@ def emit_adsb_scan_result(msg: AdsbMessage) -> None:
         'spectral_flatness': None,
         'chroma_distance': None,
         'source': 'decode',
-    })
+    }
+    _server._catch_up.record_scan_result(payload)
+    _server.socketio.emit('scan_result', payload)

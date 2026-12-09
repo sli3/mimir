@@ -53,6 +53,7 @@ from flask import Flask
 from flask_socketio import SocketIO
 
 from dashboard.adsb_field_tracker import AdsbFieldTracker
+from dashboard.catch_up import CatchUpBuffer
 # Re-export moved helpers for existing importers and the contract test.
 from dashboard.reason_validation import (
     _REASON_CALLSIGN_RE,  # noqa: F401
@@ -128,6 +129,8 @@ _path_reasoner_lock = threading.Lock()
 # modules/adsb/bearing_tracker.py:BearingTracker.  Lightweight in-memory
 # dict, so direct instantiation with no lazy-with-lock needed.
 _field_tracker = AdsbFieldTracker()
+# Bounded event history shared by live emitters and connecting browsers.
+_catch_up = CatchUpBuffer()
 
 
 def _get_signal_store():
@@ -224,5 +227,5 @@ _REPLAY_CAPTURES_DIR = Path("data/captures").resolve()
 # after all definitions: these modules access shared state through _server.
 from dashboard import routes_pages, routes_radar, routes_capture, routes_replay, routes_vectorstore, routes_frequencies  # noqa: E402,F401
 from dashboard.emitters import emit_acars_message, emit_ais_message, emit_adsb_aircraft, emit_adsb_scan_result  # noqa: E402,F401
-from dashboard.socket_handlers import handle_set_focus, handle_set_capture_trigger  # noqa: E402,F401
+from dashboard.socket_handlers import handle_connect, handle_set_focus, handle_set_capture_trigger  # noqa: E402,F401
 from dashboard.lifecycle import start_server, _run_socketio, _unsupported_bands_or_empty, _warned_unknown_devices  # noqa: E402,F401

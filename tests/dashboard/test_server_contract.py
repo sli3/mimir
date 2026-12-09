@@ -101,7 +101,7 @@ def test_socket_handler_contract() -> None:
     """Freeze the registered root-namespace SocketIO handler names."""
     assert server.socketio.server is not None
     assert set(server.socketio.server.handlers["/"]) == {
-        "set_focus_frequency", "set_capture_trigger",
+        "connect", "set_focus_frequency", "set_capture_trigger",
     }
 
 

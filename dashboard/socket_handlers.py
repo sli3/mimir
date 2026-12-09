@@ -1,10 +1,10 @@
 """
-Register browser focus-frequency and capture-trigger SocketIO handlers.
+Register connect, focus-frequency and capture-trigger SocketIO handlers.
 
 Legal: Receive-only. Radiocommunications Act 1992 (Cth).
        No transmission. Jurisdiction: AU/SA. Authority: ACMA.
 
-Registers the set_focus_frequency and set_capture_trigger SocketIO events.
+Registers connect, set_focus_frequency and set_capture_trigger SocketIO events.
 Imported only by the import at the bottom of dashboard/server.py, which
 must be the first module imported. Callers import these handlers from
 dashboard.server.
@@ -12,11 +12,41 @@ dashboard.server.
 
 import logging
 
+from flask_socketio import emit
+
 import dashboard.server as _server
 import dashboard.shared_state as shared_state
 from core.device.profiles import DEVICE_PROFILES
 
 logger = logging.getLogger(__name__)
+
+
+@_server.socketio.on("connect")
+def handle_connect(auth: object = None) -> None:
+    """Send catch-up history and trigger flags only to the connecting client.
+
+    Builds a payload from the catch-up buffer snapshot plus trigger_armed,
+    and emits it once as catch_up_snapshot to the connecting client only.
+    Focus, band and scanner are left untouched.
+
+    A TypeError, ValueError, KeyError, AttributeError, RuntimeError or
+    OSError while building or emitting the snapshot is logged as a warning,
+    and the connection is still accepted because the handler returns None.
+
+    An event recorded just before the snapshot is taken but delivered to the
+    client after it can appear twice; this race is accepted.
+    """
+    try:
+        payload: dict[str, object] = {
+            **_server._catch_up.snapshot(),
+            "trigger_armed": shared_state.get_trigger_armed_snapshot(),
+        }
+        emit("catch_up_snapshot", payload)
+    except (
+        TypeError, ValueError, KeyError, AttributeError, RuntimeError, OSError,
+    ) as exc:
+        logger.warning("Could not send catch-up snapshot: %s", exc)
+    return None
 
 
 @_server.socketio.on("set_focus_frequency")
