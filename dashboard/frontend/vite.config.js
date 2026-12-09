@@ -20,6 +20,27 @@ export default defineConfig({
   build: {
     outDir: '../static',
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // three.js loads only with the lazy Vector Space route.
+          // Split it in two to keep each chunk under the 500 kB warning.
+          // Fiber and drei stay in the page chunk.
+          groups: [
+            {
+              name: 'three-core',
+              test: /node_modules[\\/]three[\\/]build[\\/]three\.core/,
+              priority: 20,
+            },
+            {
+              name: 'three',
+              test: /node_modules[\\/]three[\\/]/,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',
