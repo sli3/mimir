@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tools.offline import demo_cache, live_check, replay, stats
+from tools.offline import calibrate, demo_cache, live_check, replay, stats
 from tools.offline.cli import main
 
 
@@ -66,6 +66,17 @@ def test_dispatch_stats(monkeypatch: pytest.MonkeyPatch) -> None:
     run = MagicMock(return_value=1)
     monkeypatch.setattr(stats, "run", run)
     assert main(["stats", "a.sigmf-meta", "b.sigmf-data"]) == 1
+    run.assert_called_once()
+    assert run.call_args.args[0].paths == [
+        Path("a.sigmf-meta"), Path("b.sigmf-data"),
+    ]
+
+
+def test_dispatch_calibrate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forward positional calibration paths and propagate the run result."""
+    run = MagicMock(return_value=1)
+    monkeypatch.setattr(calibrate, "run", run)
+    assert main(["calibrate", "a.sigmf-meta", "b.sigmf-data"]) == 1
     run.assert_called_once()
     assert run.call_args.args[0].paths == [
         Path("a.sigmf-meta"), Path("b.sigmf-data"),

@@ -35,8 +35,7 @@ from core.pipeline.features import fingerprint_spectrum
 from core.pipeline.fft import compute_psd
 from core.config.bands import BAND_PROFILES
 from tools._console import box, fail, next_step, table
-
-THRESHOLD_CANDIDATES = [3, 5, 8, 10, 12, 15, 18, 21, 24, 27]
+from tools._thresholds import THRESHOLD_CANDIDATES
 
 BAND_SWEEP = [
     {
