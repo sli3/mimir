@@ -25,6 +25,7 @@ from core.pipeline.features import fingerprint_spectrum
 from core.pipeline.replay import MAX_SEQUENCE_ENTRIES
 from dashboard.shared_state import BAND_PROFILES
 from llm.classifier import ClassificationResult
+from tools.offline import demo_cache
 from tools.offline.cli import main
 from tools.offline.demo_cache import add_arguments, run
 
@@ -252,7 +253,11 @@ class TestParseArgs:
 class TestDryRun:
     """Dry-run validates files and reports counts without classification."""
 
-    def test_dry_run_one_shot(self, tmp_path, monkeypatch, capsys):
+    def test_dry_run_one_shot(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Box file counts, modes and total without classification."""
         meta_path = _build_one_shot(tmp_path)
         fake_calls = _patch_classifier(
             monkeypatch,
@@ -275,11 +280,20 @@ class TestDryRun:
 
         assert exit_code == 0
         out = capsys.readouterr().out
-        assert "1 chunk(s) (one-shot)" in out
+        assert "╭─ Dry run " in out
+        assert "File" in out and "Chunks" in out and "Mode" in out
+        content = " ".join(line.strip("│ ") for line in out.splitlines()
+                           if line.startswith("│"))
+        assert meta_path.name in "".join(content.split())
+        assert "one-shot" in out
         assert "Total expected chunks: 1" in out
         assert fake_calls == []
 
-    def test_dry_run_record_mode(self, tmp_path, monkeypatch, capsys):
+    def test_dry_run_record_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Box record-mode counts and the expected total in a dry run."""
         meta_path = _build_recording(tmp_path, chunks=3)
         exit_code = _run_main(monkeypatch, [
             "--files",
@@ -289,8 +303,43 @@ class TestDryRun:
 
         assert exit_code == 0
         out = capsys.readouterr().out
-        assert "3 chunk(s) (record-mode)" in out
+        assert "╭─ Dry run " in out
+        assert "record-mode" in out
         assert "Total expected chunks: 3" in out
+
+    @pytest.mark.parametrize("columns", [60, 72, 100])
+    @pytest.mark.parametrize(
+        ("count", "mode"), [(1, "one-shot"), (123456, "record-mode")],
+    )
+    def test_long_file_name_keeps_mode_intact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], columns: int,
+        count: int, mode: str,
+    ) -> None:
+        """Check long-name layout with a mock compatible with CLI parsing."""
+        name = "capture_" + "long_recording_" * 10 + ".sigmf-meta"
+        path = tmp_path / name
+        path.touch()
+        monkeypatch.setattr(demo_cache, "_load_sigmf", MagicMock())
+        monkeypatch.setattr(demo_cache, "_count_chunks",
+                            MagicMock(return_value=(count, mode)))
+        # argparse also calls this shared function without a fallback.
+        monkeypatch.setattr(
+            demo_cache.shutil, "get_terminal_size",
+            lambda fallback=(80, 24): SimpleNamespace(columns=columns),
+        )
+
+        assert main(["demo-cache", "--files", str(path), "--dry-run"]) == 0
+
+        output = capsys.readouterr().out
+        assert all(len(line) <= min(72, columns)
+                   for line in output.splitlines())
+        assert any(line.strip("│ ").split()[-2:] == [str(count), mode]
+                   for line in output.splitlines() if line.startswith("│"))
+        content = "".join(line.strip("│ ") for line in output.splitlines()
+                          if line.startswith("│"))
+        assert name in "".join(content.split())
+        assert f"Total expected chunks: {count}" in output
 
 
 class TestRealRun:
@@ -300,7 +349,7 @@ class TestRealRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """Offline demo-cache preserves the one-shot cache schema."""
+        """Box cached totals and path while preserving the JSON schema."""
         meta_path = _build_one_shot(tmp_path)
         cache_path = tmp_path / "cache.json"
         fake_result = ClassificationResult(
@@ -352,7 +401,16 @@ class TestRealRun:
         assert chunk["au_legal_status"] == "legal_rx"
         assert chunk["frequency_band"] == "fm_broadcast_band"
         assert chunk["raw_response"] == "{}"
-        # Pretty-printed JSON uses indent=2.
+        output = capsys.readouterr().out
+        assert f"Processing {meta_path.name}..." in output
+        assert "╭─ Demo cache built " in output
+        content = " ".join(line.strip("│ ") for line in output.splitlines()
+                           if line.startswith("│"))
+        facts = " ".join(content.split())
+        assert "Chunks cached 1" in facts
+        assert "Files 1" in facts
+        assert str(cache_path) in "".join(content.split())
+        # The presentation change retains two-space JSON indentation.
         assert "  \"version\":" in raw
 
     def test_cache_pretty_printed_indent_2(
@@ -510,7 +568,7 @@ class TestFailures:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """Offline demo-cache caches good files alongside failures and returns 1."""
+        """Cache good files and box failed-file details, returning 1."""
         good_path = _build_one_shot(tmp_path)
         bad_path = tmp_path / "bad.sigmf-meta"
         bad_path.write_text("not sigmf")
@@ -545,3 +603,32 @@ class TestFailures:
         assert len(cache["files"]) == 1
         file_entry = next(iter(cache["files"].values()))
         assert file_entry["path"] == str(good_path.resolve())
+        output = capsys.readouterr().out
+        assert "╭─ Demo cache built " in output
+        assert "╭─ Failed files " in output
+        assert "Failed files: 1" in output
+        assert "bad.sigmf-meta" in output
+
+
+@pytest.mark.parametrize("fake_tty", [False, True])
+def test_demo_cache_output_without_ansi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], fake_tty: bool,
+) -> None:
+    """Capture and NO_COLOR on a fake TTY suppress demo-cache ANSI escapes."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if fake_tty:
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setenv("NO_COLOR", "1")
+    good = _build_one_shot(tmp_path)
+    bad = tmp_path / "bad.sigmf-meta"
+    bad.write_text("not sigmf")
+    assert main([
+        "demo-cache", "--files", str(good), str(bad), "--dry-run",
+    ]) == 1
+    output = capsys.readouterr().out
+    assert "╭─ Dry run " in output
+    assert "Total expected chunks: 1" in output
+    assert "ERROR: bad.sigmf-meta" in output
+    assert "Dry run failed for 1 file(s)." in output
+    assert "\x1b[" not in output

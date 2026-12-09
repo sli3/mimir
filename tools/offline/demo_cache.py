@@ -30,6 +30,8 @@ import hashlib
 import json
 import logging
 import os
+import shutil
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -50,19 +52,12 @@ from embeddings.embedder import SpectrumEmbedder
 from embeddings.store import SignalStore
 from llm.acma_reference import AcmaReference
 from llm.classifier import SignalClassifier
+from tools._console import box, fail, step, table
 
 logger = logging.getLogger(__name__)
 
-ANSI_RED = "\033[91m"
-ANSI_RESET = "\033[0m"
-
 # Report progress every PROGRESS_INTERVAL chunks.
 _PROGRESS_INTERVAL = 50
-
-
-def _colour(text: str, code: str) -> str:
-    """Wrap text in an ANSI colour code."""
-    return f"{code}{text}{ANSI_RESET}"
 
 
 def _count_chunks(meta) -> tuple[int, str]:
@@ -225,24 +220,41 @@ def _process_file(
 
 
 def _run_dry_run(file_paths: list[Path]) -> int:
-    """Validate files and print chunk counts without classification."""
+    """Box validation counts and total, wrapping only long file names.
+
+    Reserve space for the count and mode so the box cannot split mode text.
+    Report failed files separately and return 1 when any validation fails.
+    """
     total_chunks = 0
     failed: list[str] = []
+    rows: list[list[str]] = []
     for file_path in file_paths:
         try:
             meta = _load_sigmf(file_path)
             count, mode = _count_chunks(meta)
-            print(f"{file_path.name}: {count} chunk(s) ({mode})")
+            rows.append([file_path.name, str(count), mode])
             total_chunks += count
         except ReplayFileError as exc:
             failed.append(f"{file_path.name}: {exc}")
-            print(_colour(f"ERROR: {file_path.name}: {exc}", ANSI_RED))
+            print(fail(f"ERROR: {file_path.name}: {exc}"))
+    # Match the console box's width and allow for its borders and padding.
+    content_width = min(72, shutil.get_terminal_size((80, 24)).columns) - 6
+    count_width = max([len("Chunks"), *(len(row[1]) for row in rows)])
+    mode_width = max([len("Mode"), *(len(row[2]) for row in rows)])
+    # Two table separators need three spaces each; wrap only the file column.
+    file_width = max(4, content_width - count_width - mode_width - 6)
+    wrapped_rows: list[list[str]] = []
+    for name, count, mode in rows:
+        parts = textwrap.wrap(name, width=file_width, break_on_hyphens=False)
+        # Keep the full file name together before its count and mode.
+        wrapped_rows.extend([part, "", ""] for part in parts[:-1])
+        wrapped_rows.append([parts[-1], count, mode])
+    box("Dry run", table(wrapped_rows, headers=["File", "Chunks", "Mode"]) + [
+        f"Total expected chunks: {total_chunks}",
+    ])
     if failed:
-        print()
-        print(_colour(f"Dry run failed for {len(failed)} file(s).", ANSI_RED))
+        print(fail(f"Dry run failed for {len(failed)} file(s)."))
         return 1
-    print()
-    print(f"Total expected chunks: {total_chunks}")
     return 0
 
 
@@ -254,7 +266,7 @@ def _build_cache(
     classifier: SignalClassifier,
     acma: AcmaReference,
 ) -> int:
-    """Classify every chunk and write the cache to disk.
+    """Classify chunks, write the cache and box the totals and failed files.
 
     Returns the exit code (0 on success, 1 if any file failed).
     """
@@ -267,7 +279,7 @@ def _build_cache(
     total_chunks = 0
 
     for file_path in file_paths:
-        print(f"Processing {file_path.name}...")
+        print(step(f"Processing {file_path.name}..."))
         try:
             chunk_count = _process_file(
                 file_path, cache, embedder, store, classifier, acma
@@ -275,11 +287,11 @@ def _build_cache(
             total_chunks += chunk_count
         except ReplayFileError as exc:
             failed.append(f"{file_path.name}: {exc}")
-            print(_colour(f"ERROR: {file_path.name}: {exc}", ANSI_RED))
+            print(fail(f"ERROR: {file_path.name}: {exc}"))
         except Exception as exc:
             failed.append(f"{file_path.name}: {exc}")
             logger.exception("Failed to process %s", file_path)
-            print(_colour(f"ERROR: {file_path.name}: {exc}", ANSI_RED))
+            print(fail(f"ERROR: {file_path.name}: {exc}"))
 
     if cache["files"]:
         first_file = next(iter(cache["files"].values()))
@@ -290,22 +302,19 @@ def _build_cache(
         cache_path.write_text(json.dumps(cache, indent=2))
     except OSError as exc:
         print(
-            _colour(
-                f"ERROR: could not write cache to {cache_path}: {exc}",
-                ANSI_RED,
-            )
+            fail(f"ERROR: could not write cache to {cache_path}: {exc}")
         )
         return 1
 
     successful_files = len(cache["files"])
-    print(
-        f"Cached {total_chunks} chunk(s) across {successful_files} file(s) "
-        f"to {cache_path}"
-    )
+    box("Demo cache built", table([
+        ["Chunks cached", str(total_chunks)],
+        ["Files", str(successful_files)],
+        ["Cache path", str(cache_path)],
+    ]))
     if failed:
-        print(_colour(f"Failed files: {len(failed)}", ANSI_RED))
-        for failure in failed:
-            print(_colour(f"  - {failure}", ANSI_RED))
+        box("Failed files", [f"Failed files: {len(failed)}", *failed],
+            style=fail)
         return 1
     return 0
 
@@ -336,13 +345,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Build a cache or validate a dry run, returning 0 on success or 1 on error."""
+    """Dispatch boxed reports; return 0 on success and 1 on errors."""
     if not args.dry_run and args.cache is None:
         print(
-            _colour(
-                "ERROR: --cache is required unless --dry-run is set.",
-                ANSI_RED,
-            )
+            fail("ERROR: --cache is required unless --dry-run is set.")
         )
         return 1
 
@@ -350,7 +356,7 @@ def run(args: argparse.Namespace) -> int:
     missing = [p for p in args.files if not p.exists()]
     if missing:
         for p in missing:
-            print(_colour(f"ERROR: file not found: {p}", ANSI_RED))
+            print(fail(f"ERROR: file not found: {p}"))
         return 1
 
     if args.dry_run:
@@ -360,7 +366,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         config = load_config()
     except ConfigError as exc:
-        print(_colour(f"ERROR: {exc}", ANSI_RED))
+        print(fail(f"ERROR: {exc}"))
         return 1
 
     # Initialise the LLM pipeline with config and the endpoint override.

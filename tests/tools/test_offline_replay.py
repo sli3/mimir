@@ -23,7 +23,7 @@ from core.pipeline.fft import compute_psd
 from core.pipeline.features import fingerprint_spectrum
 from dashboard.shared_state import BAND_PROFILES
 from tools.offline.cli import main
-from tools.offline.replay import _print_chunk, add_arguments
+from tools.offline.replay import add_arguments
 
 
 def _parse_args() -> argparse.Namespace:
@@ -159,10 +159,10 @@ class TestParseArgs:
 
 
 def test_print_chunk_handles_null_measurements(
-    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Sanitised measurements and timestamps print as dashes without errors."""
-    _print_chunk(0, {
+    """Show nulls as dashes in the SNR table and other field warnings."""
+    chunk = {
         "sample_start": 0,
         "timestamp_sec": None,
         "comparison": {
@@ -172,32 +172,70 @@ def test_print_chunk_handles_null_measurements(
                     "saved": None, "replayed": None,
                     "delta_db": None, "match": False,
                 },
+                "bandwidth_hz": {
+                    "saved": None, "replayed": 1000, "match": False,
+                },
             },
         },
-    })
+    }
+    result = {
+        "file_metadata": {
+            "path": "fixture.sigmf-meta", "core_frequency_hz": _FREQ_HZ,
+            "core_sample_rate_hz": _SAMPLE_RATE_HZ,
+            "fingerprint_field": "mimir:fingerprint_sequence",
+        },
+        "band_resolution": {
+            "band_key": "fm_broadcast", "match": "exact",
+            "band_center_freq_hz": _FREQ_HZ,
+        },
+        "per_chunk_results": [chunk],
+        "summary": {"matched_chunks": 0, "total_chunks": 1},
+    }
+    monkeypatch.setattr(
+        "tools.offline.replay.replay_capture", lambda *a, **kw: result,
+    )
+    assert main(["replay", "fixture.sigmf-meta"]) == 0
     output = capsys.readouterr().out
-    assert "saved=--- replayed=--- (delta=--- dB)" in output
-    assert "t=---s" in output
+    row = next(line.split() for line in output.splitlines()
+               if line.startswith("0 "))
+    assert row == ["0", "0", "---", "---", "---", "---", "MISMATCH"]
+    assert "chunk 0 bandwidth_hz: saved=--- replayed=1000" in output
     assert "None" not in output
 
 
 class TestMainSuccess:
-    """Successful offline replays return zero even with fingerprint mismatches."""
+    """Successful replays return zero even with fingerprint mismatches."""
 
-    def test_one_shot_success(self, tmp_path, monkeypatch, capsys):
+    def test_one_shot_success(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Show the replay header, comparison table and successful summary."""
         meta_path = _build_one_shot(tmp_path)
         _run_main(monkeypatch, [str(meta_path)])
         out = capsys.readouterr().out
         assert "1/1 chunks matched within 0.1 dB tolerance" in out
         assert "fm_broadcast (exact match" in out
+        assert "╭─ Replay " in out
+        assert "╭─ Replay summary " in out
+        for heading in ("Chunk", "Sample start", "Time s", "Saved SNR",
+                        "Replayed SNR", "Delta dB", "Result"):
+            assert heading in out
+        assert "MATCH" in out
 
-    def test_record_mode_success(self, tmp_path, monkeypatch, capsys):
+    def test_record_mode_success(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Show sample slicing context and matched counts for record mode."""
         meta_path = _build_recording(tmp_path)
         _run_main(monkeypatch, [str(meta_path)])
         out = capsys.readouterr().out
         assert "2/2 chunks matched within 0.1 dB tolerance" in out
-        # Record-mode chunk lines carry the slicing context.
-        assert "sample_start=8192" in out
+        # The table carries each chunk's sample offset and timestamp.
+        row = next(line.split() for line in out.splitlines()
+                   if line.startswith("1 "))
+        assert row[:3] == ["1", "8192", "0.004"]
 
     def test_mismatch_still_exits_zero(self, tmp_path, monkeypatch, capsys):
         """A 5 dB saved/replayed gap prints MISMATCH but does not fail."""
@@ -265,3 +303,20 @@ class TestMainFailures:
         monkeypatch.setattr("tools.offline.replay.replay_capture", _interrupt)
         assert _run_main(monkeypatch, [str(meta_path)]) == 130
         assert "Interrupted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fake_tty", [False, True])
+def test_replay_output_without_ansi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], fake_tty: bool,
+) -> None:
+    """Capture and NO_COLOR on a fake TTY suppress all replay ANSI escapes."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if fake_tty:
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setenv("NO_COLOR", "1")
+    meta_path = _build_one_shot(tmp_path, snr_bump_db=5.0)
+    assert main(["replay", str(meta_path)]) == 0
+    output = capsys.readouterr().out
+    assert "MISMATCH" in output
+    assert "\x1b[" not in output

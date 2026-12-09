@@ -29,21 +29,9 @@ import math
 from pathlib import Path
 
 from core.pipeline.replay import ReplayBusyError, ReplayFileError, replay_capture
+from tools._console import box, fail, ok, table, warn
 
 logger = logging.getLogger(__name__)
-
-# ANSI colour helpers for terminal output (same convention as the other
-# tools: green = match, red = mismatch/error).
-ANSI_GREEN = "\033[92m"
-ANSI_YELLOW = "\033[93m"
-ANSI_RED = "\033[91m"
-ANSI_RESET = "\033[0m"
-
-
-def _colour(text: str, code: str) -> str:
-    """Wrap text in an ANSI colour code."""
-    return f"{code}{text}{ANSI_RESET}"
-
 
 def _tolerance_db(value: str) -> float:
     """Parse a finite, non-negative dB tolerance for argparse."""
@@ -87,34 +75,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _print_chunk(index: int, chunk: dict) -> None:
-    """Print a colour-coded comparison, rendering None values as '---'."""
+def _chunk_row(index: int, chunk: dict) -> list[str]:
+    """Build an SNR comparison row, showing missing values as dashes."""
     snr = chunk["comparison"]["field_results"]["snr_db"]
-    verdict = _colour("MATCH", ANSI_GREEN) if snr["match"] else _colour(
-        "MISMATCH", ANSI_RED
-    )
-    location = ""
-    if "sample_start" in chunk:
-        location = (
-            f" [sample_start={_display_value(chunk['sample_start'])} "
-            f"t={_display_value(chunk['timestamp_sec'], '.3f')}s]"
-        )
-    print(
-        f"chunk {index}{location}: snr_db saved={_display_value(snr['saved'])} "
-        f"replayed={_display_value(snr['replayed'])} "
-        f"(delta={_display_value(snr['delta_db'], '+.3f')} dB) "
-        f"{verdict}"
-    )
-    if not chunk["comparison"]["all_match"]:
-        for field, result in chunk["comparison"]["field_results"].items():
-            if not result["match"]:
-                print(
-                    _colour(
-                        f"    {field}: saved={_display_value(result['saved'])} "
-                        f"replayed={_display_value(result['replayed'])}",
-                        ANSI_YELLOW,
-                    )
-                )
+    return [
+        str(index),
+        _display_value(chunk.get("sample_start")),
+        _display_value(chunk.get("timestamp_sec"), ".3f"),
+        _display_value(snr["saved"]),
+        _display_value(snr["replayed"]),
+        _display_value(snr["delta_db"], "+.3f"),
+        ok("MATCH") if snr["match"] else fail("MISMATCH"),
+    ]
 
 
 def run(args: argparse.Namespace) -> int:
@@ -123,14 +95,12 @@ def run(args: argparse.Namespace) -> int:
     Reads a saved SigMF capture (one-shot "mimir:fingerprint" or Record-mode
     "mimir:fingerprint_sequence"), recomputes its spectral fingerprint under
     TODAY's BAND_PROFILES thresholds via core.pipeline.replay.replay_capture(),
-    and prints a field-by-field match/mismatch comparison.
+    and prints a header box, SNR table, field warnings and summary box.
     Missing measurements display as '---'; --json writes strict JSON with
     non-finite measurements represented as null.
 
     Device-profile resolution (HIGH-01): the capture's mimir:device_profile
-    field determines which band profile is used for replay. The output shows
-    band_resolution.profile_source as "pluto_overlay" when PLUTO_BAND_PROFILES
-    were applied, otherwise "hackrf_base".
+    field determines which band profile is used for replay.
 
     Error handling (MED-01): ReplayFileError (malformed file, no fingerprint,
     resource-cap breach, unresolvable band) maps to return code 1 with a red error
@@ -154,11 +124,11 @@ def run(args: argparse.Namespace) -> int:
     try:
         result = replay_capture(args.path, tolerance_db=args.tolerance_db, wait=True)
     except ReplayFileError as exc:
-        print(_colour(f"ERROR: {exc}", ANSI_RED))
+        print(fail(f"ERROR: {exc}"))
         return 1
     except ReplayBusyError as exc:
         # Effectively unreachable with wait=True; defensive only.
-        print(_colour(f"ERROR: another replay is in progress: {exc}", ANSI_RED))
+        print(fail(f"ERROR: another replay is in progress: {exc}"))
         return 1
     except KeyboardInterrupt:
         print("\nInterrupted — replay abandoned before completion.")
@@ -166,21 +136,37 @@ def run(args: argparse.Namespace) -> int:
 
     meta = result["file_metadata"]
     band = result["band_resolution"]
-    print(f"File:      {meta['path']}")
-    print(f"Frequency: {_display_value(meta['core_frequency_hz'], '.0f')} Hz  "
-          f"Sample rate: {_display_value(meta['core_sample_rate_hz'], '.0f')} Hz")
-    print(f"Field:     {meta['fingerprint_field']}")
-    print(f"Band:      {band['band_key']} ({band['match']} match, "
-          f"centre {band['band_center_freq_hz']} Hz)")
-    print()
-    for index, chunk in enumerate(result["per_chunk_results"]):
-        _print_chunk(index, chunk)
-    print()
+    box("Replay", [
+        f"File: {meta['path']}",
+        f"Frequency: {_display_value(meta['core_frequency_hz'], '.0f')} Hz",
+        "Sample rate: "
+        f"{_display_value(meta['core_sample_rate_hz'], '.0f')} Hz",
+        f"Field: {meta['fingerprint_field']}",
+        f"Band: {band['band_key']} ({band['match']} match, "
+        f"centre {_display_value(band['band_center_freq_hz'])} Hz)",
+    ])
+    chunks = result["per_chunk_results"]
+    for line in table(
+        [_chunk_row(index, chunk) for index, chunk in enumerate(chunks)],
+        headers=["Chunk", "Sample start", "Time s", "Saved SNR",
+                 "Replayed SNR", "Delta dB", "Result"],
+    ):
+        print(line)
+    for index, chunk in enumerate(chunks):
+        for field, comparison in chunk["comparison"]["field_results"].items():
+            if field != "snr_db" and not comparison["match"]:
+                print(warn(
+                    f"chunk {index} {field}: "
+                    f"saved={_display_value(comparison['saved'])} "
+                    f"replayed={_display_value(comparison['replayed'])}"
+                ))
     summary = result["summary"]
-    print(
+    box("Replay summary", [
         f"{summary['matched_chunks']}/{summary['total_chunks']} chunks "
-        f"matched within {args.tolerance_db} dB tolerance"
-    )
+        f"matched within {args.tolerance_db} dB tolerance",
+    ], style=(
+        ok if summary['matched_chunks'] == summary['total_chunks'] else warn
+    ))
 
     if args.json is not None:
         args.json.write_text(json.dumps(result, indent=2, allow_nan=False))

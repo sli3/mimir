@@ -393,3 +393,44 @@ class TestSessionInit:
             ]
             assert "spectrum_update" in registered_events
             assert "scan_result" in registered_events
+
+
+@pytest.mark.parametrize(
+    ("spectrum", "scans", "connection_error", "status"),
+    [(50, 2, False, "PASS"), (0, 2, False, "FAIL"),
+     (50, 0, False, "FAIL"), (50, 2, True, "FAIL")],
+)
+def test_summary_stdout_box(
+    mock_session: DiagnosticSession, capsys: pytest.CaptureFixture[str],
+    spectrum: int, scans: int, connection_error: bool, status: str,
+) -> None:
+    """Show status, counters, rate and gap facts in a stdout summary box."""
+    mock_session.spectrum_update_count = spectrum
+    mock_session.scan_result_count = scans
+    mock_session.connection_error = connection_error
+    mock_session.spectrum_timestamps = [100.0, 101.0, 102.0]
+    mock_session._print_summary()
+    captured = capsys.readouterr()
+    assert f"╭─ Live check: {status} " in captured.out
+    rows = [" ".join(line.strip("│ ").split())
+            for line in captured.out.splitlines() if line.startswith("│")]
+    assert f"Connection error {connection_error}" in rows
+    assert f"Spectrum updates {spectrum}" in rows
+    assert f"Scan results {scans}" in rows
+    assert f"Event rate {spectrum / 10:.2f} events/sec" in rows
+    assert "Gap detection No significant gaps (2 gaps analysed)" in rows
+    assert captured.err == ""
+
+
+def test_summary_large_gap_warning(
+    mock_session: DiagnosticSession, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """List each large gap and its duration below the summary table."""
+    mock_session.spectrum_update_count = 6
+    mock_session.scan_result_count = 1
+    mock_session.spectrum_timestamps = [100, 101, 102, 110, 111, 112]
+    mock_session._print_summary()
+    output = capsys.readouterr().out
+    assert "Live check: PASS" in output
+    assert "1 gaps >5x median interval detected" in output
+    assert "Gap 1: 8.00s" in output

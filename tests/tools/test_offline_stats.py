@@ -3,7 +3,9 @@
 import argparse
 import ast
 import json
+import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,6 +19,14 @@ from tools.offline.cli import main
 
 FREQUENCY = 98_000_000
 SAMPLE_RATE = 2_048_000
+
+
+def _box_text(output: str) -> str:
+    """Join box content for assertions independent of wrapping and padding."""
+    return " ".join(
+        line.strip("│ ") for line in output.splitlines()
+        if line.startswith("│")
+    )
 
 
 def _fingerprint(value: float | None = 10.0) -> dict:
@@ -61,7 +71,7 @@ def _update_globals(path: Path, updates: dict) -> None:
 def test_receiver_settings_displayed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Show configured gain, cycle threshold and antenna from metadata."""
+    """Show recorded settings inside the recording box despite wrapping."""
     path = save_capture(
         np.zeros(256, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
         output_dir=tmp_path, fingerprint=_fingerprint(),
@@ -74,7 +84,7 @@ def test_receiver_settings_displayed(
     assert (
         "Receiver settings: gain {'gain_db': 40.0}, threshold 12.25, "
         "antenna test antenna"
-    ) in capsys.readouterr().out
+    ) in _box_text(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("settings", [
@@ -84,7 +94,7 @@ def test_receiver_settings_displayed(
 def test_missing_receiver_settings_displayed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: object,
 ) -> None:
-    """Old files and invalid or incomplete settings show explicit unknowns."""
+    """Show unknown settings in the recording box, including old files."""
     path = _recording(tmp_path, [_fingerprint()])
     if settings is not None:
         _update_globals(path, {"mimir:receiver_settings": settings})
@@ -94,13 +104,13 @@ def test_missing_receiver_settings_displayed(
         "antenna not recorded"
         if isinstance(settings, dict) else "Receiver settings: not recorded"
     )
-    assert expected in capsys.readouterr().out
+    assert expected in _box_text(capsys.readouterr().out)
 
 
 def test_record_spreads(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Render correct finite counts and percentiles from a real recording."""
+    """Show finite counts and percentiles in the saved measurements box."""
     frames = [_fingerprint(value) for value in (0.0, 10.0, 20.0, None)]
     frames[0]["spectral_flatness"] = None
     frames[1]["spectral_flatness"] = float("nan")
@@ -108,8 +118,14 @@ def test_record_spreads(
     frames[3]["spectral_flatness"] = -float("inf")
     path = _recording(tmp_path, frames)
     assert main(["stats", str(path)]) == 0
-    rows = {parts[0]: parts[1:] for line in capsys.readouterr().out.splitlines()
-            if (parts := line.split()) and parts[0] in stats.SPREAD_FIELDS}
+    output = capsys.readouterr().out
+    for title in ("Recording", "Saved measurements", "Centre spike",
+                  "Trigger check", "Clipping"):
+        assert f"╭─ {title} " in output
+    assert "98 MHz (9.8e+07 Hz)" in output
+    rows = {parts[0]: parts[1:] for line in output.splitlines()
+            if (parts := line.strip("│ ").split())
+            and parts[0] in stats.SPREAD_FIELDS}
     assert rows["snr_db"] == ["3", "0", "10", "18", "19.8", "20"]
     assert rows["bandwidth_hz"] == ["4", "0", "0", "0", "0", "0"]
     assert rows["peak_power_db"] == ["4"] + ["-20"] * 5
@@ -117,10 +133,61 @@ def test_record_spreads(
     assert rows["spectral_flatness"] == ["0"] + ["---"] * 5
 
 
+@pytest.mark.parametrize("terminal_columns", [60, 72, 100])
+def test_spread_columns_stay_aligned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], terminal_columns: int,
+) -> None:
+    """Keep six-significant-digit values aligned in width-limited boxes."""
+    values = {
+        "snr_db": "10.1234", "bandwidth_hz": "123456",
+        "peak_power_db": "-12.3456", "noise_floor_db": "-67.8901",
+        "spectral_flatness": "0.123456",
+    }
+    frame = {**_fingerprint(),
+             **{field: float(value) for field, value in values.items()}}
+    path = _recording(tmp_path, [frame] * 100)
+    # argparse and the console also use this shared function, with no argument
+    # or a keyword fallback, so retain shutil's optional-argument contract.
+    monkeypatch.setattr(
+        stats.shutil, "get_terminal_size",
+        lambda fallback=(80, 24): SimpleNamespace(columns=terminal_columns),
+    )
+    assert main(["stats", str(path)]) == 0
+    output = capsys.readouterr().out
+    section = output.split("╭─ Saved measurements ", 1)[1].split("╰", 1)[0]
+    rows = [line[3:-3].rstrip() for line in section.splitlines()
+            if line.startswith("│")]
+    observed = {field: {} for field in values}
+    headers = []
+    starts = []
+    for row in rows:
+        if not row:
+            continue
+        cells = list(re.finditer(r"\S+", row))
+        if cells[0].group() == "Measurement":
+            headers = [cell.group() for cell in cells]
+            starts = [cell.start() for cell in cells]
+            continue
+        # Any wrapped continuation lacks a measurement name or header columns.
+        field = cells[0].group()
+        assert field in values
+        assert len(cells) == len(headers)
+        assert [cell.start() for cell in cells] == starts
+        observed[field].update(zip(headers[1:],
+                                   [cell.group() for cell in cells[1:]]))
+        assert len(row) <= min(72, terminal_columns) - 6
+    for field, value in values.items():
+        assert observed[field] == {
+            "Count": "100", "Min": value, "Median": value,
+            "p90": value, "p99": value, "Max": value,
+        }
+
+
 def test_centre_spike_and_trigger(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Count one-bin peaks and ordered rising edges, suppressing the first frame."""
+    """Show boxed centre peaks, trigger counts and wrapped caveats."""
     minimum = resolve_band_profile("fm_broadcast", "hackrf")[
         "trigger_min_bandwidth_hz"
     ]
@@ -132,7 +199,7 @@ def test_centre_spike_and_trigger(
     ]
     assert SAMPLE_RATE / DEFAULT_NFFT == 1000
     assert main(["stats", str(_recording(tmp_path, frames))]) == 0
-    output = capsys.readouterr().out
+    output = _box_text(capsys.readouterr().out)
     assert "Centre spike heuristic: 3/6 frames (50.00%)" in output
     assert "DC artefact or a real signal at centre" in output
     assert "Bandwidth at or above minimum: 4/6 frames" in output
@@ -145,14 +212,14 @@ def test_centre_spike_and_trigger(
 def test_recorded_trigger_threshold(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Report the saved threshold and its first-cycle recording semantics."""
+    """Show the saved threshold and first-cycle caveat in the trigger box."""
     path = save_capture(
         np.zeros(256, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
         output_dir=tmp_path, fingerprint=_fingerprint(),
         receiver_settings={"signal_threshold_db": 12.25},
     )
     assert main(["stats", str(path)]) == 0
-    output = capsys.readouterr().out
+    output = _box_text(capsys.readouterr().out)
     assert (
         "Stored fingerprints used the threshold recorded in the file: "
         "12.25 (a recording stores its first cycle's)."
@@ -164,7 +231,7 @@ def test_recorded_trigger_threshold(
 def test_invalid_recorded_trigger_threshold(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], threshold: object,
 ) -> None:
-    """Keep the legacy threshold message for invalid receiver-setting values."""
+    """Keep the unknown-threshold caveat boxed for invalid values."""
     path = _recording(tmp_path, [_fingerprint()])
     _update_globals(path, {
         "mimir:receiver_settings": {"signal_threshold_db": threshold},
@@ -173,7 +240,7 @@ def test_invalid_recorded_trigger_threshold(
     assert (
         "Stored fingerprints used the threshold in force at record time; "
         "the file does not record that threshold."
-    ) in capsys.readouterr().out
+    ) in _box_text(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize(
@@ -246,13 +313,13 @@ def test_chunked_clipping(
 def test_one_shot_data_path(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Treat a one-shot fingerprint as one frame and accept the data sibling."""
+    """Box one-shot frame and clipping facts via the data sibling."""
     path = save_capture(
         np.zeros(5, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
         output_dir=tmp_path, fingerprint=_fingerprint(),
     )
     assert main(["stats", str(path.with_suffix(".sigmf-data"))]) == 0
-    output = capsys.readouterr().out
+    output = _box_text(capsys.readouterr().out)
     assert "frames: 1; samples: 5" in output
     assert "Rising-edge fires: 0" in output
     assert "-inf dBFS" in output
@@ -261,13 +328,13 @@ def test_one_shot_data_path(
 def test_bad_path_continues(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Return failure for one bad file while still summarising the next file."""
+    """Show the bad path and boxed facts for the next valid file."""
     good = _recording(tmp_path, [_fingerprint()])
     bad = tmp_path / "missing.sigmf-meta"
     assert main(["stats", str(bad), str(good)]) == 1
     output = capsys.readouterr().out
     assert f"ERROR: {bad}" in output
-    assert f"File: {good}" in output
+    assert str(good) in "".join(_box_text(output).split())
     assert "no clipping found" in output
 
 

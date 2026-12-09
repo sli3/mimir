@@ -20,6 +20,8 @@ import time
 
 import socketio
 
+from tools._console import box, fail, ok, table, warn
+
 logger = logging.getLogger(__name__)
 
 # ANSI block character for strong signal in ASCII bar
@@ -113,7 +115,7 @@ class DiagnosticSession:
     def _on_spectrum_update(self, data: dict) -> None:
         """Handle a ``spectrum_update`` event from the server.
 
-        Prints a structured line to stdout with bin count, min/max dBFS,
+        Prints an aligned line to stdout with bin count, min/max dBFS,
         and an ASCII bar showing relative signal strength.
 
         Args:
@@ -128,16 +130,16 @@ class DiagnosticSession:
         min_db = min(psd)
         max_db = max(psd)
         print(
-            f"[spectrum_update] bins={len(psd)} "
-            f"min={min_db:.1f}dBFS "
-            f"max={max_db:.1f}dBFS "
+            f"{'[spectrum_update]':<17} bins={len(psd):<5} "
+            f"min={min_db:>6.1f}dBFS "
+            f"max={max_db:>6.1f}dBFS "
             f"[{bar}]"
         )
 
     def _on_scan_result(self, data: dict) -> None:
         """Handle a ``scan_result`` event from the server.
 
-        Prints a structured line to stdout with frequency, signal type,
+        Prints an aligned line to stdout with frequency, signal type,
         confidence, and novelty status.
 
         Args:
@@ -151,7 +153,7 @@ class DiagnosticSession:
         novel = data.get("novel", False)
         freq_mhz = freq_hz / 1e6
         print(
-            f"[scan_result] freq={freq_mhz:.3f}MHz "
+            f"{'[scan_result]':<17} freq={freq_mhz:.3f}MHz "
             f"type={signal_type} "
             f"conf={confidence} "
             f"novel={novel}"
@@ -248,39 +250,34 @@ class DiagnosticSession:
         }
 
     def _print_summary(self) -> None:
-        """Print diagnostic summary to stderr via logging."""
+        """Box the PASS/FAIL table and gap warnings on stdout."""
         duration = max(self.duration, 0.001)
         rate = self.spectrum_update_count / duration
-
-        logger.info("=" * 40)
-        logger.info("DIAGNOSTIC SUMMARY")
-        logger.info("=" * 40)
         status = "PASS" if self._determine_exit_code() == 0 else "FAIL"
-        logger.info("Status: %s", status)
-        logger.info("Connection error: %s", self.connection_error)
-        logger.info("Spectrum updates: %d", self.spectrum_update_count)
-        logger.info("Scan results: %d", self.scan_result_count)
-        logger.info("Event rate: %.2f events/sec", rate)
-
         gap_result = self._compute_gaps()
         if gap_result["gaps_found"]:
-            logger.warning(
-                "Gap detection: %d gaps >5x median interval detected",
-                gap_result["num_large_gaps"],
+            gap_text = (
+                f"{gap_result['num_large_gaps']} gaps "
+                ">5x median interval detected"
             )
-            for idx, gap in enumerate(gap_result["large_gaps"], 1):
-                logger.warning("  Gap %d: %.2fs", idx, gap)
         else:
-            logger.info(
-                "Gap detection: No significant gaps (%d gaps analysed)",
-                gap_result["num_gaps"],
+            gap_text = (
+                f"No significant gaps ({gap_result['num_gaps']} gaps analysed)"
             )
-
-        if status == "PASS":
-            logger.info("All checks passed.")
-        else:
-            logger.info("Some checks failed.")
-        logger.info("=" * 40)
+        lines = table([
+            ["Connection error", str(self.connection_error)],
+            ["Spectrum updates", str(self.spectrum_update_count)],
+            ["Scan results", str(self.scan_result_count)],
+            ["Event rate", f"{rate:.2f} events/sec"],
+            ["Gap detection", gap_text],
+        ])
+        for idx, gap in enumerate(gap_result["large_gaps"], 1):
+            lines.append(warn(f"Gap {idx}: {gap:.2f}s"))
+        lines.append(
+            "All checks passed." if status == "PASS" else "Some checks failed."
+        )
+        box(f"Live check: {status}", lines,
+            style=ok if status == "PASS" else fail)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:

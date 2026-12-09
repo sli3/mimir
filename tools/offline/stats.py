@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -28,7 +29,7 @@ from core.config.bands import (
 )
 from core.pipeline.fft import DEFAULT_NFFT
 from core.pipeline.replay import ReplayFileError, _load_sigmf, _validate_sequence
-from tools._console import fail, table
+from tools._console import box, fail, ok, table, warn
 
 CLIP_CHUNK_SAMPLES = 1_048_576
 CLIP_LEVEL = 0.99
@@ -85,6 +86,37 @@ def _spread_rows(frames: list[dict]) -> list[list[str]]:
     return rows
 
 
+def _spread_table(rows: list[list[str]], width: int) -> list[str]:
+    """Group spread columns to fit, repeating measurement names and counts.
+
+    Keep formatted values intact so six-significant-digit precision survives.
+    """
+    headers = ["Measurement", "Count", "Min", "Median", "p90", "p99", "Max"]
+    widths = [max(len(row[index]) for row in [headers, *rows])
+              for index in range(len(headers))]
+    groups: list[list[int]] = []
+    columns = [0, 1]
+    used = widths[0] + widths[1] + 3
+    for index in range(2, len(headers)):
+        # table() separates columns with three spaces; never split a cell.
+        if len(columns) > 2 and used + 3 + widths[index] > width:
+            groups.append(columns)
+            columns = [0, 1]
+            used = widths[0] + widths[1] + 3
+        columns.append(index)
+        used += 3 + widths[index]
+    groups.append(columns)
+    lines: list[str] = []
+    for group in groups:
+        if lines:
+            lines.append("")
+        lines.extend(table(
+            [[row[index] for index in group] for row in rows],
+            headers=[headers[index] for index in group],
+        ))
+    return lines
+
+
 def _clipping(meta: SigMFFile, total_samples: int) -> tuple[float, int]:
     """Scan bounded file chunks for component peaks and clipped sample counts.
 
@@ -108,29 +140,38 @@ def _print_trigger(
     frames: list[dict], core_freq: float, device: str,
     recorded_threshold: float | None,
 ) -> None:
-    """Report current and recorded thresholds and ordered bandwidth crossings."""
+    """Box thresholds and bandwidth crossings, excluding live hold-off."""
     if not any(profile["center_freq_hz"] == int(core_freq)
                for profile in BAND_PROFILES.values()):
-        print("Band: no matching band")
+        box("Trigger check", ["Band: no matching band"])
         return
     band_key = band_key_for_freq(core_freq)
     profile = resolve_band_profile(band_key, device)
-    print(f"Band: {band_key}; device: {device}")
+    lines = [f"Band: {band_key}; device: {device}"]
     if int(core_freq) == 98_000_000:
-        print("98 MHz is shared by fm_broadcast and noise_floor; "
-              "band_key_for_freq resolves to fm_broadcast.")
-    print(f"Today's signal_threshold_db: {profile['signal_threshold_db']}")
+        lines.append("98 MHz is shared by fm_broadcast and noise_floor; "
+                     "band_key_for_freq resolves to fm_broadcast.")
+    lines.append(
+        f"Today's signal_threshold_db: {profile['signal_threshold_db']}"
+    )
     if recorded_threshold is not None:
-        print("Stored fingerprints used the threshold recorded in the file: "
-              f"{recorded_threshold} (a recording stores its first cycle's).")
+        lines.append(
+            "Stored fingerprints used the threshold recorded in the file: "
+            f"{recorded_threshold} (a recording stores its first cycle's)."
+        )
     else:
-        print("Stored fingerprints used the threshold in force at record time; "
-              "the file does not record that threshold.")
+        lines.append(
+            "Stored fingerprints used the threshold in force at record time; "
+            "the file does not record that threshold."
+        )
     minimum = profile.get("trigger_min_bandwidth_hz")
     if minimum is None:
-        print("Trigger: not armable (no trigger_min_bandwidth_hz)")
+        lines.append("Trigger: not armable (no trigger_min_bandwidth_hz)")
+        box("Trigger check", lines)
         return
-    print(f"trigger_min_bandwidth_hz: {minimum} Hz; provisional (rf#71)")
+    lines.append(
+        f"trigger_min_bandwidth_hz: {minimum} Hz; provisional (rf#71)"
+    )
     above = 0
     fires = 0
     previous = None
@@ -139,16 +180,20 @@ def _print_trigger(
         above += int(_finite_number(current) and current >= minimum)
         fires += int(_should_fire_trigger(previous, current, minimum))
         previous = current
-    print(f"Bandwidth at or above minimum: {above}/{len(frames)} frames")
-    print(f"Rising-edge fires: {fires}")
+    lines.append(
+        f"Bandwidth at or above minimum: {above}/{len(frames)} frames"
+    )
+    lines.append(f"Rising-edge fires: {fires}")
+    box("Trigger check", lines)
 
 
 def _summarise(path: Path) -> None:
-    """Validate fingerprints and print receiver settings, spreads and clipping.
+    """Validate fingerprints and box recording facts and statistics.
 
     Older files without receiver settings show an explicit 'not recorded'.
     Report a finite numeric saved threshold, or retain the unknown-threshold
-    message when it is missing or invalid.
+    message when it is missing or invalid. Group measurement columns to fit
+    the box while keeping the saved statistics' precision.
     """
     meta = _load_sigmf(path)
     try:
@@ -179,9 +224,12 @@ def _summarise(path: Path) -> None:
     except SigMFError as exc:
         raise ReplayFileError(f"sigmf library error: {exc}") from exc
 
-    print(f"File: {path}")
-    print(f"Frequency: {core_freq:g} Hz; sample rate: {sample_rate:g} Hz; "
-          f"frames: {len(frames)}; samples: {total_samples}")
+    recording = [
+        f"File: {path}",
+        f"Frequency: {core_freq / 1e6:g} MHz ({core_freq:g} Hz)",
+        f"Sample rate: {sample_rate:g} Hz",
+        f"frames: {len(frames)}; samples: {total_samples}",
+    ]
     settings = meta.get_global_field("mimir:receiver_settings")
     recorded_threshold = (
         settings["signal_threshold_db"]
@@ -193,14 +241,18 @@ def _summarise(path: Path) -> None:
             settings[key] if settings.get(key) is not None else "not recorded"
             for key in ("gain", "signal_threshold_db", "antenna")
         ]
-        print(f"Receiver settings: gain {values[0]}, threshold {values[1]}, "
-              f"antenna {values[2]}")
+        recording.append(
+            f"Receiver settings: gain {values[0]}, threshold {values[1]}, "
+            f"antenna {values[2]}"
+        )
     else:
-        print("Receiver settings: not recorded")
-    for line in table(_spread_rows(frames),
-                      headers=["Measurement", "Count", "Min", "Median",
-                               "p90", "p99", "Max"]):
-        print(line)
+        recording.append("Receiver settings: not recorded")
+    box("Recording", recording)
+    # Match the box's default width after its borders and padding.
+    content_width = min(72, shutil.get_terminal_size((80, 24)).columns) - 6
+    box("Saved measurements", _spread_table(
+        _spread_rows(frames), content_width,
+    ))
     bin_hz = sample_rate / DEFAULT_NFFT
     centre = sum(
         _finite_number(frame.get("peak_freq_hz"))
@@ -208,18 +260,22 @@ def _summarise(path: Path) -> None:
         for frame in frames
     )
     share = centre / len(frames) if frames else 0.0
-    print(f"Centre spike heuristic: {centre}/{len(frames)} frames "
-          f"({share:.2%}) within one FFT bin ({bin_hz:g} Hz); "
-          "may be the receiver's DC artefact or a real signal at centre.")
+    box("Centre spike", [
+        f"Centre spike heuristic: {centre}/{len(frames)} frames "
+        f"({share:.2%}) within one FFT bin ({bin_hz:g} Hz); "
+        "may be the receiver's DC artefact or a real signal at centre.",
+    ])
     _print_trigger(frames, core_freq, device, recorded_threshold)
     peak_dbfs = 20 * math.log10(peak) if peak else -math.inf
     share = clipped / total_samples if total_samples else 0.0
-    print("Clipping assumes saved CF32 full scale 1.0 "
-          "(SoapySDR CF32 convention).")
-    print(f"Peak absolute I or Q component: {peak:.6g}; {peak_dbfs:.3f} dBFS")
-    print(f"Samples at or above {CLIP_LEVEL}: {clipped}/{total_samples} "
-          f"({share:.2%})")
-    print("clipping suspected" if clipped else "no clipping found")
+    box("Clipping", [
+        "Clipping assumes saved CF32 full scale 1.0 "
+        "(SoapySDR CF32 convention).",
+        f"Peak absolute I or Q component: {peak:.6g}; {peak_dbfs:.3f} dBFS",
+        f"Samples at or above {CLIP_LEVEL}: {clipped}/{total_samples} "
+        f"({share:.2%})",
+        warn("clipping suspected") if clipped else ok("no clipping found"),
+    ])
 
 
 def run(args: argparse.Namespace) -> int:
