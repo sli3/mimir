@@ -178,7 +178,7 @@ single source of truth for phase status and test counts. This section shows
 only a quick-glance summary — update `docs/ROADMAP.md` first, then sync this block.
 
 **Current phase: 78 — Glass cockpit redesign, part 2 of 4: layout**
-**Total: 2859 passing (2009 pytest + 850 Vitest), 0 failures**
+**Total: 2863 passing (2013 pytest + 850 Vitest), 0 failures**
 
 > **Note:** Phase 13 expanded embeddings from 6D to 7D. The production vector
 > store (`data/vectorstore/`) must be re-seeded after deploying this build.
