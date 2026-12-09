@@ -15,6 +15,9 @@ from collections.abc import Sequence
 from embeddings.embedder import EMBEDDING_FEATURES, NORMALISATION_RANGES
 from embeddings.store import SignalStore
 from llm.classifier import SignalClassifier
+from tools._console import (
+    FAILURE, OK, WARNING, box, fail, next_step, ok, table, warn,
+)
 from tools.vectors import _store_ops
 
 EXCLUDED_REFERENCE_LABELS = frozenset({"noise", "noise_floor"})
@@ -75,22 +78,28 @@ def _select_rows(
 def _print_selection(
     rows: list[dict], label: str | None, excluded: int,
 ) -> None:
-    """Report selected ids, decoded fields and protected reference counts."""
+    """Box selection counts and print decoded rows in an unwrapped table."""
     scope = f"label '{label}'" if label is not None else "all labels"
-    print(f"\n=== Noise-shaped selection: {scope} ===")
-    print(f"Matched {len(rows)} record(s).")
-    print(f"Excluded {excluded} record(s) as reference labels.")
+    box(f"Noise-shaped selection: {scope}", [
+        f"Matched {len(rows)} record(s).",
+        f"Excluded {excluded} record(s) as reference labels.",
+    ])
     if not rows:
         return
-    print(f"  {'label':<18}  {'bins':>6}  {'flatness':>9}  {'snr_db':>8}  id")
+    records = []
     for row in rows:
         snr = (
             f"{float(row['snr_db']):.2f}" if row["snr_db"] is not None else "?"
         )
-        print(
-            f"  {row['label']:<18}  {row['occupied_bins']:>6}  "
-            f"{row['spectral_flatness']:>9.6f}  {snr:>8}  {row['id']}"
-        )
+        records.append([
+            row['label'], str(row['occupied_bins']),
+            f"{row['spectral_flatness']:.6f}", snr, str(row['id']),
+        ])
+    # Record ids stay intact even when the terminal is narrower than a row.
+    for line in table(
+        records, headers=["label", "bins", "flatness", "snr_db", "id"],
+    ):
+        print(f"  {line}")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -110,25 +119,32 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(path: str, label: str | None, execute: bool) -> int:
-    """Preview noise rows or back up, confirm and delete the selected ids."""
+    """Show boxed noise selections and statuses around guarded deletion."""
     if execute and path == _store_ops.MEMORY_STORE:
-        print(_store_ops.MEMORY_STORE_REFUSAL)
+        print(fail(f"{FAILURE} {_store_ops.MEMORY_STORE_REFUSAL}"))
         return 1
 
     store = SignalStore(path=path)
     total_before = store.count()
-    print(f"\nStore: {path}")
-    print(f"Total records in collection: {total_before}")
-    print(f"Labels present: {', '.join(store.list_labels()) or '(none)'}")
+    box("Vector store", [
+        f"Store: {path}",
+        f"Total records in collection: {total_before}",
+        f"Labels present: {', '.join(store.list_labels()) or '(none)'}",
+    ])
     rows, excluded = _select_rows(store, label)
     _print_selection(rows, label, excluded)
     if not rows:
-        print("\nNothing matches the cut. No changes made.")
+        print(warn(f"{WARNING} Nothing matches the cut. No changes made."))
         return 0
     ids = [row["id"] for row in rows]
     if not execute:
-        print(f"\nDRY RUN: nothing was deleted. {len(ids)} record(s) matched.")
-        print("Re-run with --execute to back up the store and delete these.")
+        print(warn(
+            f"{WARNING} DRY RUN: nothing was deleted. "
+            f"{len(ids)} record(s) matched."
+        ))
+        next_step(
+            "Re-run with --execute to back up the store and delete these."
+        )
         return 0
 
     # Filesystem backup errors abort before confirmation or deletion.
@@ -136,18 +152,21 @@ def run(path: str, label: str | None, execute: bool) -> int:
     try:
         backup_path = _store_ops.make_backup(path)
     except OSError as exc:
-        print(f"BACKUP FAILED: {exc}")
-        print("Aborting. No records were deleted.")
+        print(fail(f"{FAILURE} BACKUP FAILED: {exc}"))
+        print(fail(f"{FAILURE} Aborting. No records were deleted."))
         return 1
-    print(f"  Backup created: {backup_path}")
+    print(ok(f"{OK} Backup created: {backup_path}"))
     print(f"\nAbout to permanently delete {len(ids)} noise-shaped record(s).")
     if not _store_ops.confirm_count(len(ids)):
-        print("Confirmation did not match. Aborting. No records were deleted.")
+        print(fail(
+            f"{FAILURE} Confirmation did not match. "
+            "Aborting. No records were deleted."
+        ))
         print(f"Backup retained at: {backup_path}")
         return 1
 
     deleted = _store_ops.delete_ids(store, ids)
-    print(f"\nDeleted {deleted} record(s).")
+    print(ok(f"{OK} Deleted {deleted} record(s)."))
     print(
         f"Collection now holds {store.count()} record(s) (was {total_before})."
     )

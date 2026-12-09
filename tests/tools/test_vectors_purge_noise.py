@@ -19,6 +19,14 @@ from embeddings.store import SignalStore
 from tools.vectors import _store_ops, cli, purge_noise
 
 
+def _box_text(output: str) -> str:
+    """Join box content for assertions independent of wrapping and padding."""
+    return " ".join(
+        line.strip("│ ") for line in output.splitlines()
+        if line.startswith("│")
+    )
+
+
 @pytest.fixture
 def noise_store(tmp_path: Path) -> tuple[Path, SignalStore]:
     """Seed a temporary store with boundaries, signals and noise references."""
@@ -125,7 +133,7 @@ def test_dry_run_preserves_store_and_prints_selection(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
 ) -> None:
-    """The package default prints decoded fields and preserves every record."""
+    """Dry runs box counts, print plain rows and preserve every record."""
     path, store = noise_store
     before = store.get_all_embeddings()
     monkeypatch.setattr(sys, "argv", [
@@ -142,8 +150,18 @@ def test_dry_run_preserves_store_and_prints_selection(
     assert list(path.parent.glob(f"{path.name}.backup-*")) == []
     output = capsys.readouterr().out
     assert "DRY RUN" in output
-    assert "Matched 3 record(s)" in output
-    assert "Excluded 3 record(s) as reference labels" in output
+    assert "Vector store" in output
+    assert "Noise-shaped selection: all labels" in output
+    content = _box_text(output)
+    assert "Matched 3 record(s)" in content
+    assert "Excluded 3 record(s) as reference labels" in content
+    assert "Total records in collection: 9" in content
+    assert f"Store: {path}".replace(" ", "") in content.replace(" ", "")
+    assert "→ Next: Re-run with --execute" in output
+    assert any(
+        line.startswith("  ") and "boundary" in line
+        for line in output.splitlines()
+    )
     for value in (
         "boundary", "ADS_B", "bins", "flatness", "snr_db", "0.900000",
     ):
@@ -246,3 +264,26 @@ def test_memory_store_is_refused_before_opening(
         assert cli.main() == 1
     store.assert_not_called()
     assert "in-memory store" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("columns", [40, 80])
+def test_selection_ids_stay_in_plain_table(
+    capsys: pytest.CaptureFixture[str], columns: int,
+) -> None:
+    """Long selected ids stay on complete unboxed lines at narrow widths."""
+    rec_id = "noise_" + "x" * 90
+    rows = [{
+        "id": rec_id, "label": "ADS_B", "occupied_bins": 1,
+        "spectral_flatness": 0.95, "snr_db": 3.0,
+    }]
+    with patch("tools._console.shutil.get_terminal_size") as size:
+        size.return_value.columns = columns
+        purge_noise._print_selection(rows, "ADS_B", 2)
+    out = capsys.readouterr().out
+    assert "Matched 1 record(s)" in _box_text(out)
+    assert "Excluded 2 record(s) as reference labels" in _box_text(out)
+    assert any(
+        line.startswith("  ") and rec_id in line
+        for line in out.splitlines()
+    )
+    assert rec_id not in _box_text(out)

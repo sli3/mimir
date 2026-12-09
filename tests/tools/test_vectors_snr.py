@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -15,6 +16,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from embeddings.store import SignalStore
 from tools.vectors import _store_ops, cli, snr
+
+
+def _box_text(output: str) -> str:
+    """Join box content for assertions independent of wrapping and padding."""
+    return " ".join(
+        line.strip("│ ") for line in output.splitlines()
+        if line.startswith("│")
+    )
 
 
 def test_read_only_invariant(
@@ -39,14 +48,14 @@ def test_label_filter(
     seeded_snr_store: tuple[Path, SignalStore],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The chosen label restricts the inspection and deletion preview."""
+    """The chosen label restricts the boxed report and plain table."""
     path, _ = seeded_snr_store
     assert cli.main([
         "snr", "--path", str(path), "--label", "FM", "--max-snr", "8",
     ]) == 0
     out = capsys.readouterr().out
-    assert "=== FM records: 1 ===" in out
-    assert "=== ADS_B records:" not in out
+    assert "FM records: 1" in out
+    assert "ADS_B records:" not in out
     assert "fm_record" in out
     assert "low_3" not in out
 
@@ -55,12 +64,12 @@ def test_max_snr_strictly_less_than(
     seeded_snr_store: tuple[Path, SignalStore],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A cut of 5.0 selects low_3 and keeps the exact boundary record."""
+    """The boxed strict-cut preview selects low_3 and keeps the boundary."""
     path, store = seeded_snr_store
     assert cli.main(["snr", "--path", str(path), "--max-snr", "5.0"]) == 0
     out = capsys.readouterr().out
-    assert "=== PREVIEW: --max-snr 5.00 (strictly below) ===" in out
-    assert "Would select 1 of 4 'ADS_B' record(s)" in out
+    assert "Preview: --max-snr 5.00 strictly below" in out
+    assert "Would select 1 of 4 'ADS_B' record(s)" in _box_text(out)
     assert "low_3" in out
     assert "boundary_5" not in out
     assert "boundary_5" in store.get_all_embeddings()["ids"]
@@ -70,13 +79,17 @@ def test_histogram_and_inspection_output(
     seeded_snr_store: tuple[Path, SignalStore],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Inspection retains totals, 2 dB buckets, thresholds and timestamps."""
+    """Boxed inspection retains totals, buckets, thresholds and timestamps."""
     path, _ = seeded_snr_store
     assert cli.main(["snr", "--path", str(path)]) == 0
     out = capsys.readouterr().out
+    content = _box_text(out)
+    assert "Vector store" in out
+    assert "ADS_B records: 4" in out
+    assert f"Store: {path}".replace(" ", "") in content.replace(" ", "")
     for expected in (
-        f"Store: {path}", "Total records in collection: 5",
-        "Labels present: ADS_B, FM", "=== ADS_B records: 4 ===",
+        "Total records in collection: 5",
+        "Labels present: ADS_B, FM",
         "SNR min / median / max: 3.00 / 7.00 / 12.00 dB",
         "SNR histogram (2 dB buckets):", "[  2,   4) dB     1  #",
         "[  4,   6) dB     1  #", "[  6,   8) dB     1  #",
@@ -84,8 +97,9 @@ def test_histogram_and_inspection_output(
         "Records below their own stored signal_threshold_db: 1 of 4",
         "their SNR range: 3.00 .. 3.00 dB",
         "Timestamp range: 2026-07-14T00:00:00  ..  2026-07-14T00:00:00",
-        "Lowest 15 by SNR", "snr_db", "thresh", "peak_db",
     ):
+        assert " ".join(expected.split()) in " ".join(content.split())
+    for expected in ("Lowest 15 by SNR", "snr_db", "thresh", "peak_db"):
         assert expected in out
 
 
@@ -115,7 +129,7 @@ def test_dry_run_is_default(
     seeded_snr_store: tuple[Path, SignalStore],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A default dry run preserves records and shows the delete command."""
+    """A dry run preserves records and shows one complete next-step command."""
     path, store = seeded_snr_store
     assert cli.main(["snr", "--path", str(path), "--max-snr", "5"]) == 0
     assert store.count() == 5
@@ -124,6 +138,10 @@ def test_dry_run_is_default(
     assert "DRY RUN" in out
     assert f"./mimir tool vectors snr --path {path}" in out
     assert "--label ADS_B --max-snr 5.0 --execute" in out
+    assert "→ Next: " + shlex.join([
+        "./mimir", "tool", "vectors", "snr", "--path", str(path),
+        "--label", "ADS_B", "--max-snr", "5.0", "--execute",
+    ]) in out.splitlines()
 
 
 def test_max_snr_selection_matches_preview(
@@ -316,3 +334,48 @@ def test_backup_refuses_missing_source(tmp_path: Path) -> None:
     ):
         _store_ops.make_backup(str(tmp_path / "missing"))
     copy.assert_not_called()
+
+
+def test_rollback_commands_are_plain_lines(
+    seeded_snr_store: tuple[Path, SignalStore],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Rollback commands remain separate indented lines without prefixes."""
+    _, store = seeded_snr_store
+    path = "custom store"
+    backup = Path("custom store.backup-test")
+    with (
+        patch.object(snr, "SignalStore", return_value=store),
+        patch.object(_store_ops, "make_backup", return_value=backup),
+        patch.object(builtins, "input", return_value="1"),
+    ):
+        assert snr.run(path, "ADS_B", 5.0, True) == 0
+    lines = capsys.readouterr().out.splitlines()
+    rm_line = f"    rm -rf {shlex.quote(path)}"
+    mv_line = f"    mv {shlex.quote(str(backup))} {shlex.quote(path)}"
+    assert rm_line in lines
+    assert lines[lines.index(rm_line) + 1] == mv_line
+
+
+@pytest.mark.parametrize("columns", [40, 80])
+def test_tables_keep_ids_and_timestamps_intact(
+    capsys: pytest.CaptureFixture[str], columns: int,
+) -> None:
+    """Narrow consoles wrap context boxes while table cells stay intact."""
+    rec_id = "record_" + "x" * 90
+    timestamp = "2026-07-14T00:00:00.123456+09:30"
+    rows = [{
+        "id": rec_id, "snr_db": 3.0, "threshold_db": 4.0,
+        "peak_power_db": -40.0, "timestamp": timestamp,
+    }]
+    with patch("tools._console.shutil.get_terminal_size") as size:
+        size.return_value.columns = columns
+        snr._print_report(rows, "ADS_B")
+        snr._print_selection(rows, "ADS_B", 5.0, 1)
+    out = capsys.readouterr().out
+    for value in (rec_id, timestamp):
+        assert any(
+            line.startswith("  ") and value in line
+            for line in out.splitlines()
+        )
+    assert rec_id not in _box_text(out)

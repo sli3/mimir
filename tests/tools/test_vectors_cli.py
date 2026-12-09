@@ -294,12 +294,12 @@ def test_shim_flags_notices_and_exit_codes(
 
 
 def test_vectors_has_no_hardware_tool_imports() -> None:
-    """Every vectors module excludes SDR tools, scan and the console helper."""
+    """Allow the shared console helper while excluding SDR tools and scan."""
     forbidden = {
         "capture", "diagnose", "calibrate_thresholds", "diagnose_threshold",
         "capture_to_vectorstore", "diagnose_pluto_gain",
         "diagnose_fingerprints",
-        "compare_decode_rate", "scan", "_console",
+        "compare_decode_rate", "scan",
     }
     sources = sorted((REPO_ROOT / "tools/vectors").glob("*.py"))
     assert sources

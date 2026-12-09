@@ -11,6 +11,9 @@ import shlex
 from collections import Counter
 
 from embeddings.store import SignalStore
+from tools._console import (
+    FAILURE, OK, WARNING, box, fail, next_step, ok, table, warn,
+)
 from tools.vectors import _store_ops
 
 # Labels must match the stored string exactly, including ADS_B's underscore.
@@ -65,21 +68,21 @@ def _read_rows(store: SignalStore, label: str) -> list[dict]:
 
 
 def _print_report(rows: list[dict], label: str) -> None:
-    """Print the histogram, thresholds, timestamps and lowest-15 views."""
+    """Box SNR context and print the lowest-15 table without wrapping."""
     snrs = [r["snr_db"] for r in rows]
-    print(f"=== {label} records: {len(rows)} ===")
-    print(
+    lines = [
         f"SNR min / median / max: "
-        f"{snrs[0]:.2f} / {snrs[len(snrs) // 2]:.2f} / {snrs[-1]:.2f} dB\n"
-    )
+        f"{snrs[0]:.2f} / {snrs[len(snrs) // 2]:.2f} / {snrs[-1]:.2f} dB",
+        "",
+    ]
 
     # Keep the original ascending 2 dB buckets and their count bars.
-    print("SNR histogram (2 dB buckets):")
+    lines.append("SNR histogram (2 dB buckets):")
     hist = Counter(_bucket(s) for s in snrs)
     for bucket in sorted(hist, key=lambda b: int(b.split(",")[0].strip("[ "))):
         bar = "#" * hist[bucket]
-        print(f"  {bucket} dB  {hist[bucket]:>4d}  {bar}")
-    print()
+        lines.append(f"  {bucket} dB  {hist[bucket]:>4d}  {bar}")
+    lines.append("")
 
     # The stored capture threshold is context for inspection, not selection.
     below = [
@@ -87,28 +90,30 @@ def _print_report(rows: list[dict], label: str) -> None:
         if r["threshold_db"] is not None
         and r["snr_db"] < float(r["threshold_db"])
     ]
-    print(
+    lines.append(
         f"Records below their own stored signal_threshold_db: "
         f"{len(below)} of {len(rows)}"
     )
     if below:
-        print("  (these were sub-threshold at capture time — likely noise)")
-        print(
+        lines.append(
+            "  (these were sub-threshold at capture time — likely noise)"
+        )
+        lines.append(
             f"  their SNR range: "
             f"{min(r['snr_db'] for r in below):.2f} .. "
             f"{max(r['snr_db'] for r in below):.2f} dB"
         )
-    print()
+    lines.append("")
 
     # Timestamp spread helps identify records from the same capture run.
     stamps = sorted(str(r["timestamp"]) for r in rows if r["timestamp"])
     if stamps:
-        print(f"Timestamp range: {stamps[0]}  ..  {stamps[-1]}")
-    print()
+        lines.append(f"Timestamp range: {stamps[0]}  ..  {stamps[-1]}")
+    box(f"{label} records: {len(rows)}", lines)
 
-    # Retain the original sample columns for checking individual captures.
+    # Keep timestamps intact by printing the aligned table outside the box.
     print("Lowest 15 by SNR (candidate noise — inspect before trusting):")
-    print(f"  {'snr_db':>8}  {'thresh':>7}  {'peak_db':>8}  timestamp")
+    records = []
     for r in rows[:15]:
         thr = (
             f"{float(r['threshold_db']):.1f}"
@@ -118,27 +123,26 @@ def _print_report(rows: list[dict], label: str) -> None:
             f"{float(r['peak_power_db']):.1f}"
             if r["peak_power_db"] is not None else "   ?   "
         )
-        print(f"  {r['snr_db']:>8.2f}  {thr:>7}  {peak:>8}  {r['timestamp']}")
+        records.append([f"{r['snr_db']:.2f}", thr, peak, str(r['timestamp'])])
+    for line in table(
+        records, headers=["snr_db", "thresh", "peak_db", "timestamp"],
+    ):
+        print(f"  {line}")
     print()
 
 
 def _print_selection(
     rows: list[dict], label: str, max_snr: float, total: int,
 ) -> None:
-    """Print the strict-cut preview with the original selection columns."""
-    print(f"=== PREVIEW: --max-snr {max_snr:.2f} (strictly below) ===")
-    print(
+    """Box strict-cut counts and print selected ids in an unwrapped table."""
+    box(f"Preview: --max-snr {max_snr:.2f} strictly below", [
         f"Would select {len(rows)} of {total} '{label}' "
-        "record(s) for deletion."
-    )
-    print(
-        f"\n=== Selection: label '{label}', snr_db < {max_snr:.2f} dB "
-        f"(strictly below) ==="
-    )
-    print(f"Matched {len(rows)} record(s).")
+        "record(s) for deletion.",
+        f"Matched {len(rows)} record(s).",
+    ])
     if not rows:
         return
-    print(f"  {'snr_db':>8}  {'thresh':>7}  {'peak_db':>8}  id")
+    records = []
     for r in rows:
         thr = (
             f"{float(r['threshold_db']):.1f}"
@@ -148,27 +152,34 @@ def _print_selection(
             f"{float(r['peak_power_db']):.1f}"
             if r["peak_power_db"] is not None else "   ?   "
         )
-        print(f"  {r['snr_db']:>8.2f}  {thr:>7}  {peak:>8}  {r['id']}")
+        records.append([f"{r['snr_db']:.2f}", thr, peak, str(r['id'])])
+    for line in table(records, headers=["snr_db", "thresh", "peak_db", "id"]):
+        print(f"  {line}")
 
 
 def run(path: str, label: str, max_snr: float | None, execute: bool) -> int:
-    """Inspect SNR, then optionally back up, confirm and delete matches."""
+    """Show boxed SNR reports and statuses around the guarded deletion flow."""
     if execute and max_snr is None:
         argparse.ArgumentParser(prog="vectors snr").error(
             "--execute requires --max-snr"
         )
     if execute and path == _store_ops.MEMORY_STORE:
-        print(_store_ops.MEMORY_STORE_REFUSAL)
+        print(fail(f"{FAILURE} {_store_ops.MEMORY_STORE_REFUSAL}"))
         return 1
 
     store = SignalStore(path=path)
     total_before = store.count()
-    print(f"\nStore: {path}")
-    print(f"Total records in collection: {total_before}")
-    print(f"Labels present: {', '.join(store.list_labels()) or '(none)'}\n")
+    box("Vector store", [
+        f"Store: {path}",
+        f"Total records in collection: {total_before}",
+        f"Labels present: {', '.join(store.list_labels()) or '(none)'}",
+    ])
     rows = _read_rows(store, label)
     if not rows:
-        print(f"No records found with label '{label}'. Nothing to inspect.")
+        print(warn(
+            f"{WARNING} No records found with label '{label}'. "
+            "Nothing to inspect."
+        ))
         return 0
     _print_report(rows, label)
     selected = []
@@ -176,11 +187,14 @@ def run(path: str, label: str, max_snr: float | None, execute: bool) -> int:
         selected = [r for r in rows if r["snr_db"] < max_snr]
         _print_selection(selected, label, max_snr, len(rows))
         if not selected:
-            print("\nNothing matches the cut. No changes made.")
+            print(warn(f"{WARNING} Nothing matches the cut. No changes made."))
             return 0
 
     if not execute:
-        print("\nDRY RUN: nothing was deleted. This script made NO changes.")
+        print(warn(
+            f"{WARNING} DRY RUN: nothing was deleted. "
+            "This script made NO changes."
+        ))
         if max_snr is not None:
             print("To delete exactly these, run:")
             command = ["./mimir", "tool", "vectors", "snr"]
@@ -190,9 +204,9 @@ def run(path: str, label: str, max_snr: float | None, execute: bool) -> int:
             command.extend([
                 "--label", label, "--max-snr", str(max_snr), "--execute",
             ])
-            print(f"    {shlex.join(command)}")
+            next_step(shlex.join(command))
         else:
-            print(
+            next_step(
                 "Choose a cut from the histogram and preview it "
                 "with --max-snr."
             )
@@ -203,24 +217,27 @@ def run(path: str, label: str, max_snr: float | None, execute: bool) -> int:
     try:
         backup_path = _store_ops.make_backup(path)
     except OSError as exc:
-        print(f"BACKUP FAILED: {exc}")
-        print("Aborting. No records were deleted.")
+        print(fail(f"{FAILURE} BACKUP FAILED: {exc}"))
+        print(fail(f"{FAILURE} Aborting. No records were deleted."))
         return 1
-    print(f"  Backup created: {backup_path}")
+    print(ok(f"{OK} Backup created: {backup_path}"))
     ids = [r["id"] for r in selected]
     print(
         f"\nAbout to permanently delete {len(ids)} '{label}' record(s) "
         f"with snr_db < {max_snr:.2f} dB."
     )
     if not _store_ops.confirm_count(len(ids)):
-        print("Confirmation did not match. Aborting. No records were deleted.")
+        print(fail(
+            f"{FAILURE} Confirmation did not match. "
+            "Aborting. No records were deleted."
+        ))
         print(
             f"(Your backup at {backup_path} is untouched and can be removed.)"
         )
         return 1
 
     deleted = _store_ops.delete_ids(store, ids)
-    print(f"\nDeleted {deleted} record(s).")
+    print(ok(f"{OK} Deleted {deleted} record(s)."))
     print(
         f"Collection now holds {store.count()} record(s) (was {total_before})."
     )
