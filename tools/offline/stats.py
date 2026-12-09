@@ -33,6 +33,7 @@ from tools._console import box, fail, ok, table, warn
 
 CLIP_CHUNK_SAMPLES = 1_048_576
 CLIP_LEVEL = 0.99
+TRIGGER_HOLDOFF_SEC = 30.0
 SPREAD_FIELDS = (
     "snr_db", "bandwidth_hz", "peak_power_db", "noise_floor_db",
     "spectral_flatness",
@@ -69,6 +70,15 @@ def _should_fire_trigger(
     ):
         return False
     return bool(prev_value < minimum <= current_value)
+
+
+def _holdoff_active(
+    last_fire_sec: float | None, now_sec: float, holdoff_sec: float,
+) -> bool:
+    """Mirror the scanner's exclusive hold-off boundary and absent-fire rule."""
+    if last_fire_sec is None:
+        return False
+    return now_sec - last_fire_sec < holdoff_sec
 
 
 def _spread_rows(frames: list[dict]) -> list[list[str]]:
@@ -140,7 +150,13 @@ def _print_trigger(
     frames: list[dict], core_freq: float, device: str,
     recorded_threshold: float | None,
 ) -> None:
-    """Box thresholds and bandwidth crossings, excluding live hold-off."""
+    """Box thresholds, rising edges and fires with the live hold-off.
+
+    Saved frame times only approximate the live loop's clock. Missing or
+    non-numeric or non-finite timestamps never hold off a fire or change its
+    last time.
+    Backwards timestamps never hold off a fire and reset its last time.
+    """
     if not any(profile["center_freq_hz"] == int(core_freq)
                for profile in BAND_PROFILES.values()):
         box("Trigger check", ["Band: no matching band"])
@@ -174,16 +190,36 @@ def _print_trigger(
     )
     above = 0
     fires = 0
+    held_fires = 0
+    last_fire_sec = None
     previous = None
     for frame in frames:
         current = frame.get("bandwidth_hz")
         above += int(_finite_number(current) and current >= minimum)
-        fires += int(_should_fire_trigger(previous, current, minimum))
+        if _should_fire_trigger(previous, current, minimum):
+            fires += 1
+            timestamp = frame.get("timestamp_sec")
+            if not _finite_number(timestamp):
+                held_fires += 1
+            elif (
+                (last_fire_sec is not None and timestamp < last_fire_sec)
+                or not _holdoff_active(
+                    last_fire_sec, timestamp, TRIGGER_HOLDOFF_SEC,
+                )
+            ):
+                held_fires += 1
+                last_fire_sec = timestamp
         previous = current
     lines.append(
         f"Bandwidth at or above minimum: {above}/{len(frames)} frames"
     )
     lines.append(f"Rising-edge fires: {fires}")
+    lines.append(
+        f"Fires with the {TRIGGER_HOLDOFF_SEC:g} s live hold-off: {held_fires} "
+        "(what live scanning would save; uses saved frame times, which only "
+        "approximate the live loop's clock; the scanner saves nothing during "
+        "an operator Record)"
+    )
     box("Trigger check", lines)
 
 

@@ -13,7 +13,11 @@ import pytest
 from core.config.bands import resolve_band_profile
 from core.pipeline.capture import save_capture, save_recording
 from core.pipeline.fft import DEFAULT_NFFT
-from core.pipeline.scanner import _should_fire_trigger as scanner_trigger
+from core.pipeline.scanner import (
+    _TRIGGER_HOLDOFF_SEC,
+    _should_fire_trigger as scanner_trigger,
+    _trigger_holdoff_active as scanner_holdoff,
+)
 from tools.offline import stats
 from tools.offline.cli import main
 
@@ -47,13 +51,15 @@ def _recording(
     frames: list[dict],
     samples: np.ndarray | None = None,
     frequency: float = FREQUENCY,
+    timestamps: list[float] | None = None,
 ) -> Path:
-    """Save real Record-mode metadata with one valid sample slice per frame."""
+    """Save valid frame slices with optional explicit times for hold-off checks."""
     if samples is None:
         samples = np.full(len(frames) * 4, 0.1 + 0.2j, dtype=np.complex64)
     sequence = [
         {**frame, "sample_start": index, "sample_count": 1,
-         "timestamp_sec": index / SAMPLE_RATE}
+         "timestamp_sec": (timestamps[index] if timestamps is not None
+                           else index / SAMPLE_RATE)}
         for index, frame in enumerate(frames)
     ]
     return save_recording(
@@ -187,7 +193,7 @@ def test_spread_columns_stay_aligned(
 def test_centre_spike_and_trigger(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Show boxed centre peaks, trigger counts and wrapped caveats."""
+    """Show centre peaks and two rising edges reduced to one held fire."""
     minimum = resolve_band_profile("fm_broadcast", "hackrf")[
         "trigger_min_bandwidth_hz"
     ]
@@ -204,6 +210,7 @@ def test_centre_spike_and_trigger(
     assert "DC artefact or a real signal at centre" in output
     assert "Bandwidth at or above minimum: 4/6 frames" in output
     assert "Rising-edge fires: 2" in output
+    assert "Fires with the 30 s live hold-off: 1" in output
     assert "provisional (rf#71)" in output
     assert "resolves to fm_broadcast" in output
     assert "the file does not record that threshold" in output
@@ -261,6 +268,73 @@ def test_trigger_matches_scanner(
     )
 
 
+@pytest.mark.parametrize(
+    ("last_fire", "now", "expected"),
+    [(None, 100.0, False), (100.0, 129.999, True),
+     (100.0, 130.0, False), (100.0, 131.0, False)],
+)
+def test_holdoff_matches_scanner(
+    last_fire: float | None, now: float, expected: bool,
+) -> None:
+    """Keep the local duration and exclusive boundary equal to the scanner's."""
+    assert stats.TRIGGER_HOLDOFF_SEC == _TRIGGER_HOLDOFF_SEC
+    actual = stats._holdoff_active(last_fire, now, stats.TRIGGER_HOLDOFF_SEC)
+    assert actual is expected
+    assert stats._holdoff_active(last_fire, now, stats.TRIGGER_HOLDOFF_SEC) == (
+        scanner_holdoff(last_fire, now, _TRIGGER_HOLDOFF_SEC)
+    )
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "expected"),
+    [([0.0, 0.0, 1.0, 31.0], 2),
+     ([0.0, 0.0, 1.0, 30.0], 2),
+     ([0.0, 0.0, 1.0, 29.999], 1),
+     ([0.0, 100.0, 101.0, 50.0, 51.0, 75.0], 2)],
+)
+def test_recording_trigger_holdoff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    timestamps: list[float], expected: int,
+) -> None:
+    """Count saved-time edges at the boundary and reset after backwards time."""
+    minimum = resolve_band_profile("fm_broadcast", "hackrf")[
+        "trigger_min_bandwidth_hz"
+    ]
+    frames = [
+        {**_fingerprint(), "bandwidth_hz": minimum if index % 2 else 0}
+        for index in range(len(timestamps))
+    ]
+    path = _recording(tmp_path, frames, timestamps=timestamps)
+    assert main(["stats", str(path)]) == 0
+    output = _box_text(capsys.readouterr().out)
+    assert f"Rising-edge fires: {len(timestamps) // 2}" in output
+    assert f"Fires with the 30 s live hold-off: {expected}" in output
+
+
+@pytest.mark.parametrize(
+    "timestamp", [None, "bad", True, float("nan"), float("inf"), -float("inf")],
+)
+def test_invalid_trigger_timestamp(
+    capsys: pytest.CaptureFixture[str], timestamp: object,
+) -> None:
+    """Count missing or invalid times without replacing the last valid fire."""
+    minimum = resolve_band_profile("fm_broadcast", "hackrf")[
+        "trigger_min_bandwidth_hz"
+    ]
+    frames = [
+        {"bandwidth_hz": minimum if index % 2 else 0, "timestamp_sec": time}
+        for index, time in enumerate(
+            [99.0, 100.0, 101.0, timestamp, 109.0, 110.0]
+        )
+    ]
+    if timestamp is None:
+        frames[3].pop("timestamp_sec")
+    stats._print_trigger(frames, FREQUENCY, "hackrf", None)
+    output = _box_text(capsys.readouterr().out)
+    assert "Rising-edge fires: 3" in output
+    assert "Fires with the 30 s live hold-off: 2" in output
+
+
 def test_no_exact_band(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -313,7 +387,7 @@ def test_chunked_clipping(
 def test_one_shot_data_path(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Box one-shot frame and clipping facts via the data sibling."""
+    """Box one-shot clipping and zero raw or held fires via the data sibling."""
     path = save_capture(
         np.zeros(5, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
         output_dir=tmp_path, fingerprint=_fingerprint(),
@@ -322,6 +396,7 @@ def test_one_shot_data_path(
     output = _box_text(capsys.readouterr().out)
     assert "frames: 1; samples: 5" in output
     assert "Rising-edge fires: 0" in output
+    assert "Fires with the 30 s live hold-off: 0" in output
     assert "-inf dBFS" in output
 
 
