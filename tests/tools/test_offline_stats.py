@@ -142,6 +142,40 @@ def test_centre_spike_and_trigger(
     assert "the file does not record that threshold" in output
 
 
+def test_recorded_trigger_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Report the saved threshold and its first-cycle recording semantics."""
+    path = save_capture(
+        np.zeros(256, dtype=np.complex64), FREQUENCY, SAMPLE_RATE,
+        output_dir=tmp_path, fingerprint=_fingerprint(),
+        receiver_settings={"signal_threshold_db": 12.25},
+    )
+    assert main(["stats", str(path)]) == 0
+    output = capsys.readouterr().out
+    assert (
+        "Stored fingerprints used the threshold recorded in the file: "
+        "12.25 (a recording stores its first cycle's)."
+    ) in output
+    assert "the file does not record that threshold" not in output
+
+
+@pytest.mark.parametrize("threshold", [None, "12", True])
+def test_invalid_recorded_trigger_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], threshold: object,
+) -> None:
+    """Keep the legacy threshold message for invalid receiver-setting values."""
+    path = _recording(tmp_path, [_fingerprint()])
+    _update_globals(path, {
+        "mimir:receiver_settings": {"signal_threshold_db": threshold},
+    })
+    assert main(["stats", str(path)]) == 0
+    assert (
+        "Stored fingerprints used the threshold in force at record time; "
+        "the file does not record that threshold."
+    ) in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("previous", "current", "minimum", "expected"),
     [(None, 10, 10, False), (9, 10, 10, True), (10, 10, 10, False),

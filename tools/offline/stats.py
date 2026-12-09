@@ -104,8 +104,11 @@ def _clipping(meta: SigMFFile, total_samples: int) -> tuple[float, int]:
     return peak, clipped
 
 
-def _print_trigger(frames: list[dict], core_freq: float, device: str) -> None:
-    """Report today's exact-band thresholds and ordered bandwidth crossings."""
+def _print_trigger(
+    frames: list[dict], core_freq: float, device: str,
+    recorded_threshold: float | None,
+) -> None:
+    """Report current and recorded thresholds and ordered bandwidth crossings."""
     if not any(profile["center_freq_hz"] == int(core_freq)
                for profile in BAND_PROFILES.values()):
         print("Band: no matching band")
@@ -117,8 +120,12 @@ def _print_trigger(frames: list[dict], core_freq: float, device: str) -> None:
         print("98 MHz is shared by fm_broadcast and noise_floor; "
               "band_key_for_freq resolves to fm_broadcast.")
     print(f"Today's signal_threshold_db: {profile['signal_threshold_db']}")
-    print("Stored fingerprints used the threshold in force at record time; "
-          "the file does not record that threshold.")
+    if recorded_threshold is not None:
+        print("Stored fingerprints used the threshold recorded in the file: "
+              f"{recorded_threshold} (a recording stores its first cycle's).")
+    else:
+        print("Stored fingerprints used the threshold in force at record time; "
+              "the file does not record that threshold.")
     minimum = profile.get("trigger_min_bandwidth_hz")
     if minimum is None:
         print("Trigger: not armable (no trigger_min_bandwidth_hz)")
@@ -140,6 +147,8 @@ def _summarise(path: Path) -> None:
     """Validate fingerprints and print receiver settings, spreads and clipping.
 
     Older files without receiver settings show an explicit 'not recorded'.
+    Report a finite numeric saved threshold, or retain the unknown-threshold
+    message when it is missing or invalid.
     """
     meta = _load_sigmf(path)
     try:
@@ -174,6 +183,11 @@ def _summarise(path: Path) -> None:
     print(f"Frequency: {core_freq:g} Hz; sample rate: {sample_rate:g} Hz; "
           f"frames: {len(frames)}; samples: {total_samples}")
     settings = meta.get_global_field("mimir:receiver_settings")
+    recorded_threshold = (
+        settings["signal_threshold_db"]
+        if isinstance(settings, dict)
+        and _finite_number(settings.get("signal_threshold_db")) else None
+    )
     if isinstance(settings, dict):
         values = [
             settings[key] if settings.get(key) is not None else "not recorded"
@@ -197,7 +211,7 @@ def _summarise(path: Path) -> None:
     print(f"Centre spike heuristic: {centre}/{len(frames)} frames "
           f"({share:.2%}) within one FFT bin ({bin_hz:g} Hz); "
           "may be the receiver's DC artefact or a real signal at centre.")
-    _print_trigger(frames, core_freq, device)
+    _print_trigger(frames, core_freq, device, recorded_threshold)
     peak_dbfs = 20 * math.log10(peak) if peak else -math.inf
     share = clipped / total_samples if total_samples else 0.0
     print("Clipping assumes saved CF32 full scale 1.0 "
